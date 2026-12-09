@@ -97,7 +97,22 @@ namespace asampler
     {
         Equal              = 0,   // pad i gets [i/N, (i+1)/N] of the source
         Transients         = 1,   // log-energy onsets — good for percussive
-        TransientsSpectral = 2    // spectral-flux onsets — handles melodic / soft attacks
+        TransientsSpectral = 2,   // spectral-flux onsets — handles melodic / soft attacks
+        BeatGrid           = 3    // slices of Chop Grid length at the pad's Original BPM
+    };
+
+    // Which pads a chop (or 16 Levels) fills. Append-only.
+    enum class ChopDestination : int
+    {
+        FromPad1     = 0,   // pads 1, 2, 3 ... (the behaviour before 1.3)
+        FromSelected = 1,   // the source pad and the pads after it
+        EmptyPads    = 2    // pads holding no sample, after the source, wrapping
+    };
+
+    // Slice length for ChopMode::BeatGrid, in beats. Append-only.
+    enum class ChopGrid : int
+    {
+        Sixteenth = 0, Eighth = 1, Quarter = 2, Half = 3, Bar = 4, TwoBars = 5
     };
 
     // How a pad picks among its loaded velocity layers on note-on.
@@ -269,8 +284,15 @@ namespace asampler
     namespace param_ids
     {
         inline constexpr auto masterGain     = "master_gain";
-        inline constexpr auto chopCount      = "chop_count";
+        // Chop Count, 2..32. Replaced the "chop_count" choice (2/4/8/16/32)
+        // in 1.3; setStateInformation and kit loading convert the old one.
+        inline constexpr auto chopCount      = "chop_slices";
+        inline constexpr auto legacyChopCount = "chop_count";
         inline constexpr auto chopMode       = "chop_mode";
+        // Which pads a chop fills (ChopDestination) and, in Beat grid mode,
+        // how long each slice is (ChopGrid).
+        inline constexpr auto chopDestination = "chop_destination";
+        inline constexpr auto chopGrid       = "chop_grid";
         inline constexpr auto editLayer      = "edit_layer";
         inline constexpr auto midiLearnArm   = "midi_learn_arm";
         inline constexpr auto pitchBendRange = "pitch_bend_range";
@@ -450,6 +472,7 @@ namespace asampler
         inline juce::String padFiltEnvHold  (int pad) { return "pad_" + juce::String (pad) + "_fenvhold"; }
         // Leave the loop on note-off and play on to End.
         inline juce::String padLoopExit     (int pad) { return "pad_" + juce::String (pad) + "_loopexit"; }
+        inline juce::String padFilterDrive  (int pad) { return "pad_" + juce::String (pad) + "_fdrive"; }
     }
 
     class ASamplerProcessor : public juce::AudioProcessor,
@@ -631,6 +654,97 @@ namespace asampler
 
         // Current "Chop Mode" parameter, resolved to its enum value.
         ChopMode getCurrentChopMode() const;
+        ChopDestination getCurrentChopDestination() const;
+        ChopGrid        getCurrentChopGrid() const;
+
+        // What a chop of `sourcePadIndex` would do, without doing it: the part
+        // of the sample it cuts (the pad's Start to End), how many slices, and
+        // which pads they land on. chopAcrossPads follows exactly this plan;
+        // the window uses it to say what Chop will replace.
+        struct ChopPlan
+        {
+            bool             valid = false;     // false: `problem` says why
+            juce::String     problem;
+            bool             sourceMissing = false;   // no sample on the source's layer 1
+            int              source = -1;
+            float            regionStart = 0.0f, regionEnd = 1.0f;   // 0..1 of the sample
+            double           regionSeconds = 0.0;
+            bool             wholeSample = true;
+            ChopMode         mode = ChopMode::Equal;
+            int              wanted = 0;        // slices asked for
+            std::vector<int> pads;              // destination pads, slice order (size = slices made)
+            double           bpm = 0.0;         // Beat grid only
+        };
+        ChopPlan planChop (int sourcePadIndex) const;
+        ChopPlan planChop (int sourcePadIndex, int numSlices, ChopMode mode) const;
+        // "Chop Pad 3 into 16, replacing pads 1 to 16" — the Chop button's label.
+        juce::String describeChop (int sourcePadIndex) const;
+        // "pads 1 to 16", "pads 3, 5 and 9 to 12" (1-based names of 0-based pads).
+        static juce::String describePadList (const std::vector<int>& pads);
+        // The pads a chop or 16 Levels of `sourcePadIndex` would fill, per
+        // Chop Destination, at most `wanted` of them.
+        std::vector<int> getChopDestinationPads (int sourcePadIndex, int wanted) const
+        {
+            return chopDestinationPads (sourcePadIndex, wanted);
+        }
+
+        // Chop at explicit points (0..1 of the source sample, inside its
+        // Start..End): slice 1 starts at Start, each point starts the next.
+        ChopResult chopAtPoints (int sourcePadIndex, std::vector<float> pointsNorm);
+
+        // ---- Tap chop (message thread) ----
+        //
+        // Plays the pad's Start..End once; each tapChopMark() puts a slice
+        // point where playback is (snapped to a hit within ~80 ms before or
+        // 30 ms after, since a tap lands a little late); finishTapChop() chops
+        // there. Marks can be reviewed, moved and removed before finishing.
+        bool startTapChop (int padIndex);
+        bool isTapChopping() const noexcept { return tapPad >= 0; }
+        int  getTapChopPad() const noexcept { return tapPad; }
+        int  tapChopMark();                          // at the playback position; returns the mark count
+        int  tapChopMarkAt (double secondsIntoRegion);
+        void tapChopPlayFromStart();
+        bool tapChopSelect (int delta);              // previous / next mark, and play from it
+        bool tapChopNudge (double seconds);          // move the selected mark
+        bool tapChopRemove();                        // the selected mark, else the last one
+        ChopResult finishTapChop();
+        void cancelTapChop();
+        const std::vector<double>& getTapChopMarks() const noexcept { return tapMarks; }
+        int  getTapChopSelected() const noexcept { return tapSelected; }
+
+        // Where the raw preview player is, in seconds into what it plays, or
+        // -1 when it is silent. Extrapolated from the last block, so a tap
+        // lands within a millisecond or two of what was heard.
+        double getPreviewPlaySeconds() const;
+
+        // ---- Tempo ----
+        //
+        // Set Original BPM from the tempo detected between Start and End.
+        bool setOriginalBpmFromSample (int padIndex);
+        // "Start to End is `bars` bars": Original BPM from the length, and
+        // Tempo Sync on, so the loop follows the project tempo. One undo step.
+        bool fitPadToBars (int padIndex, int bars);
+
+        // ---- 16 Levels ----
+        //
+        // Copy the pad (samples and settings, but each destination keeps its
+        // own notes) onto 16 pads chosen by Chop Destination, stepping one
+        // setting across them. One undo step, samples included.
+        enum class LevelsType { Pitch, Volume, Filter, Decay };
+        bool sixteenLevels (int sourcePadIndex, LevelsType type);
+
+        // ---- Editing a section of the sample ----
+        //
+        // Change the edit layer's audio between Start and End, save the result
+        // as a new WAV under the ASampler "edits" folder and put it on the
+        // layer. The original file is never touched; Undo puts it back.
+        enum class SectionEdit { Reverse, Silence, FadeIn, FadeOut, Cut, Crop };
+        bool editSampleSection (int padIndex, SectionEdit op);
+        static juce::File getEditsFolder();
+
+        // Render every pad holding a sample to `folder` as 24-bit WAVs, named
+        // like "Pad 3 Kick 01.wav". Returns how many were written.
+        int exportAllPads (const juce::File& folder);
 
         // 0-based index of the pad the Focus proxy group currently points at.
         int getCurrentFocusedPad() const;
@@ -1170,6 +1284,7 @@ namespace asampler
             std::atomic<float>* hold             = nullptr;
             std::atomic<float>* filtEnvHold      = nullptr;
             std::atomic<float>* loopExit         = nullptr;
+            std::atomic<float>* filterDrive      = nullptr;
         };
 
         // Read an audio file into a Sample without touching any pad state, so
@@ -1274,6 +1389,11 @@ namespace asampler
                                     const juce::String& filePath);
         struct LayerAudioAction;
 
+        // A pad name as a step in the undo history, for actions that rename
+        // the pads they fill (chop, 16 Levels). No status message.
+        void setPadNameUndoable (int padIndex, const juce::String& name);
+        struct PadNameAction;
+
         // ---- Offline stretch / formant rendering ----
         //
         // Polls every pad for the stretch/formant settings it should currently
@@ -1359,6 +1479,8 @@ namespace asampler
         std::atomic<float>*                masterGainParam     = nullptr;
         std::atomic<float>*                chopCountParam      = nullptr;
         std::atomic<float>*                chopModeParam       = nullptr;
+        std::atomic<float>*                chopDestinationParam = nullptr;
+        std::atomic<float>*                chopGridParam       = nullptr;
         std::atomic<float>*                editLayerParam      = nullptr;
         std::atomic<float>*                midiLearnArmParam   = nullptr;
         std::atomic<float>*                pitchBendRangeParam = nullptr;
@@ -1376,6 +1498,35 @@ namespace asampler
         // Per-pad sample length last reported to the host (timer thread only),
         // so a swap that changes the slice-point text triggers a host refresh.
         std::array<double, kNumPads>       lastReportedPadSeconds {};
+
+        // Where each pad's window came from when a chop set it, so chopping
+        // that pad again (say into 8 after 16) re-cuts the same region rather
+        // than only the slice the pad now plays. Message thread only.
+        struct ChopOrigin
+        {
+            std::weak_ptr<const Sample> sample;
+            float regionStart = 0.0f, regionEnd = 1.0f;
+            float start = 0.0f, end = 1.0f;
+        };
+        std::array<ChopOrigin, kNumPads>   chopOrigins {};
+        void regionForChop (int padIndex, const Sample& sample, float& start, float& end, bool& whole) const;
+        std::vector<int> chopDestinationPads (int sourcePadIndex, int wanted) const;
+        ChopResult applyChop (int sourcePadIndex, std::shared_ptr<const Sample> sample, const juce::String& path,
+                              float regionStart, float regionEnd,
+                              const std::vector<float>& bounds, const std::vector<int>& destPads,
+                              const juce::String& how, int wanted);
+
+        // Tap chop state (message thread).
+        int                                tapPad = -1;
+        std::shared_ptr<const Sample>      tapSample;
+        juce::String                       tapPath;
+        float                              tapRegionStart = 0.0f, tapRegionEnd = 1.0f;
+        std::vector<double>                tapMarks;         // seconds into the region, ascending
+        std::vector<double>                tapOnsets;        // detected hits, seconds into the region
+        int                                tapSelected = -1;
+        double                             tapPlayOffset = 0.0;   // where the playing snippet starts
+        double tapRegionSeconds() const;
+        void   tapPlayFrom (double secondsIntoRegion, double maxSeconds);
 
         // Clipboard for copyPad / pastePad. Holds plain (real-world) parameter
         // values keyed by the field suffix, plus the pad's sample paths.
@@ -1551,6 +1702,11 @@ namespace asampler
         std::atomic<bool>                  previewActive { false };
         int                                previewPlayedGeneration = 0;   // audio thread
         double                             previewPosition = 0.0;         // audio thread
+        // previewPosition as of the end of the last block, with when that was
+        // and for which preview, for getPreviewPlaySeconds.
+        std::atomic<double>                previewPublishedPosition { 0.0 };
+        std::atomic<double>                previewPublishedMs { 0.0 };
+        std::atomic<int>                   previewPublishedGeneration { -1 };
 
         // Try-before-you-keep: a candidate sample the pad plays in place of
         // its edit layer, and the file it came from.

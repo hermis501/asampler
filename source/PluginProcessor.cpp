@@ -118,17 +118,14 @@ namespace asampler
         const juce::StringArray kVelocityCurveLabels { "Fixed", "Soft", "Linear", "Hard" };
 
         // Same contract as kVelocityCurveLabels, but for FilterMode.
-        const juce::StringArray kFilterModeLabels { "Off", "Low-pass", "High-pass", "Band-pass" };
+        const juce::StringArray kFilterModeLabels { "Off", "Low-pass", "High-pass", "Band-pass",
+                                                    "Ladder low-pass 24 dB", "Ladder high-pass 24 dB" };
 
         // Same contract — keep aligned with enum class LoopMode.
         const juce::StringArray kLoopModeLabels { "Off", "Forward", "Ping-Pong" };
 
-        // Chop count choices — must mirror chopCountFromIndex() below. 1:1
-        // with the AudioParameterChoice index stored in saved state, so new
-        // counts are appended; the default stays 16 (one bank).
-        const juce::StringArray kChopCountLabels { "2", "4", "8", "16", "32" };
-        constexpr int kDefaultChopIndex = 3;
-
+        // The choice index of the old "chop_count" parameter (before 1.3),
+        // read from saved projects and kits by migrateLegacyParameters.
         constexpr int chopCountFromIndex (int choiceIndex) noexcept
         {
             switch (choiceIndex)
@@ -142,11 +139,62 @@ namespace asampler
             }
         }
 
+        // Rewrites parameters a newer version replaced, in a saved parameter
+        // tree, before it reaches replaceState. A parameter the tree lacks is
+        // reset to its default, so without this an old project's Chop Count
+        // of 8 would come back as 16.
+        void migrateLegacyParameters (juce::ValueTree& params)
+        {
+            auto findParam = [&params] (const juce::String& id)
+            {
+                for (auto child : params)
+                    if (child.hasType ("PARAM") && child.getProperty ("id").toString() == id)
+                        return child;
+                return juce::ValueTree();
+            };
+
+            if (auto old = findParam (param_ids::legacyChopCount); old.isValid())
+            {
+                if (! findParam (param_ids::chopCount).isValid())
+                {
+                    juce::ValueTree replacement ("PARAM");
+                    replacement.setProperty ("id", param_ids::chopCount, nullptr);
+                    replacement.setProperty ("value",
+                                             chopCountFromIndex (juce::roundToInt ((double) old.getProperty ("value", 3))),
+                                             nullptr);
+                    params.appendChild (replacement, nullptr);
+                }
+                params.removeChild (old, nullptr);
+            }
+        }
+
+        // Slice length of each Chop Grid choice, in beats (quarter notes).
+        double beatsForGrid (ChopGrid g) noexcept
+        {
+            switch (g)
+            {
+                case ChopGrid::Sixteenth: return 0.25;
+                case ChopGrid::Eighth:    return 0.5;
+                case ChopGrid::Quarter:   return 1.0;
+                case ChopGrid::Half:      return 2.0;
+                case ChopGrid::Bar:       return 4.0;
+                case ChopGrid::TwoBars:   return 8.0;
+            }
+            return 0.25;
+        }
+
         // Chop mode labels — keep aligned with enum class ChopMode in
         // PluginProcessor.h. AudioParameterChoice serialises by index.
         const juce::StringArray kChopModeLabels { "Equal",
                                                   "Transients",
-                                                  "Transients (Spectral)" };
+                                                  "Transients (Spectral)",
+                                                  "Beat grid" };
+
+        // Keep aligned with enum class ChopDestination / ChopGrid.
+        const juce::StringArray kChopDestinationLabels { "Pads 1 onwards", "Selected pad onwards",
+                                                         "Empty pads" };
+        const juce::StringArray kChopGridLabels { "1/16 note", "1/8 note", "1/4 note (beat)",
+                                                  "1/2 note", "1 bar", "2 bars" };
 
         // Edit-layer labels for the global "Edit Layer" host parameter. 1-based
         // for the screen reader; the parameter's integer value is 0-based.
@@ -412,6 +460,7 @@ namespace asampler
                 { [] (int p) { return param_ids::padHold (p); }, "Hold", "Envelope" },
                 { [] (int p) { return param_ids::padFiltEnvHold (p); }, "Filter Env Hold", "Filter" },
                 { [] (int p) { return param_ids::padLoopExit (p); }, "Exit Loop On Release", "Slice" },
+                { [] (int p) { return param_ids::padFilterDrive (p); }, "Filter Drive", "Filter" },
             };
             return specs;
         }
@@ -1079,6 +1128,14 @@ namespace asampler
                 AudioParameterBoolAttributes()
                     .withStringFromValueFunction ([] (bool v, int) { return v ? "On" : "Off"; })));
 
+            // Drive into the filter: 0 is clean, 100% is +24 dB into a tanh.
+            // Warms the ladder modes most, but works on every filter type.
+            add (std::make_unique<AudioParameterFloat> (
+                ParameterID { param_ids::padFilterDrive (pad), 1 }, nm ("Filter Drive"),
+                NormalisableRange<float> { 0.0f, 1.0f, 0.001f }, 0.0f,
+                AudioParameterFloatAttributes()
+                    .withStringFromValueFunction ([] (float v, int) { return formatPercent (v); })));
+
             // File each parameter under its section, in spec order: Pad 9 /
             // Filter / P9 Filter Cutoff. Hosts that show VST3 units (and
             // OSARA's parameter dialog, which builds a tree from them) let the
@@ -1207,10 +1264,11 @@ namespace asampler
         // Global "Chop Count" choice — used by chopAcrossPads. Default is 16,
         // matching the most common MPC workflow of chopping a 1-bar loop into
         // 16ths; 32 spreads a loop over both banks.
-        layout.add (std::make_unique<AudioParameterChoice> (
+        layout.add (std::make_unique<AudioParameterInt> (
             ParameterID { param_ids::chopCount, 1 }, "Chop Count",
-            kChopCountLabels,
-            kDefaultChopIndex));
+            2, kNumPads, 16,
+            AudioParameterIntAttributes()
+                .withStringFromValueFunction ([] (int v, int) { return juce::String (v) + " slices"; })));
 
         // "Chop Mode" — Equal (default) gives reproducible 1/N slicing; the
         // Transients option places slice boundaries at detected onsets and
@@ -1219,6 +1277,14 @@ namespace asampler
             ParameterID { param_ids::chopMode, 1 }, "Chop Mode",
             kChopModeLabels,
             static_cast<int> (ChopMode::Equal)));
+
+        layout.add (std::make_unique<AudioParameterChoice> (
+            ParameterID { param_ids::chopDestination, 1 }, "Chop Destination",
+            kChopDestinationLabels, static_cast<int> (ChopDestination::FromPad1)));
+
+        layout.add (std::make_unique<AudioParameterChoice> (
+            ParameterID { param_ids::chopGrid, 1 }, "Chop Grid",
+            kChopGridLabels, static_cast<int> (ChopGrid::Sixteenth)));
 
         // "Edit Layer" — selects which velocity layer the editor's Load /
         // Reset buttons act on. Exposed to the host so a screen-reader user
@@ -1338,6 +1404,8 @@ namespace asampler
         masterGainParam     = state.getRawParameterValue (param_ids::masterGain);
         chopCountParam      = state.getRawParameterValue (param_ids::chopCount);
         chopModeParam       = state.getRawParameterValue (param_ids::chopMode);
+        chopDestinationParam = state.getRawParameterValue (param_ids::chopDestination);
+        chopGridParam       = state.getRawParameterValue (param_ids::chopGrid);
         editLayerParam      = state.getRawParameterValue (param_ids::editLayer);
         midiLearnArmParam   = state.getRawParameterValue (param_ids::midiLearnArm);
         pitchBendRangeParam = state.getRawParameterValue (param_ids::pitchBendRange);
@@ -1448,6 +1516,7 @@ namespace asampler
             padParams[i].hold        = state.getRawParameterValue (param_ids::padHold (p));
             padParams[i].filtEnvHold = state.getRawParameterValue (param_ids::padFiltEnvHold (p));
             padParams[i].loopExit    = state.getRawParameterValue (param_ids::padLoopExit (p));
+            padParams[i].filterDrive = state.getRawParameterValue (param_ids::padFilterDrive (p));
         }
 
         scaleKeyParam  = state.getRawParameterValue (param_ids::scaleKey);
@@ -1822,6 +1891,7 @@ namespace asampler
         live.stereoWidth     = p.stereoWidth->load();
         live.monoBelowHz     = p.monoBelow->load();
         live.filterEnvOctaves = p.filtEnvAmount->load();
+        live.filterDrive     = p.filterDrive->load();
         return live;
     }
 
@@ -2030,6 +2100,7 @@ namespace asampler
                                  juce::roundToInt (padParams[padIndex].filterMode->load()));
         cfg.filterCutoffHz = padParams[padIndex].filterCutoff->load();
         cfg.filterResonance = padParams[padIndex].filterResonance->load();
+        cfg.filterDrive    = padParams[padIndex].filterDrive->load();
         cfg.loopMode       = static_cast<LoopMode> (
                                  juce::roundToInt (padParams[padIndex].loopMode->load()));
         cfg.loopStartNorm  = padParams[padIndex].loopStart->load();
@@ -2760,6 +2831,11 @@ namespace asampler
                     }
                     previewPosition += step;
                 }
+
+                // For tap chop: where playback is, and when that was.
+                previewPublishedPosition.store (previewPosition);
+                previewPublishedMs.store (juce::Time::getMillisecondCounterHiRes());
+                previewPublishedGeneration.store (gen);
             }
         }
 
@@ -2884,6 +2960,35 @@ namespace asampler
         int pad, layer;
         Content oldContent, newContent;
     };
+
+    struct ASamplerProcessor::PadNameAction : public juce::UndoableAction
+    {
+        PadNameAction (ASamplerProcessor& p, int padIndex, juce::String before, juce::String after)
+            : proc (p), pad (padIndex), oldName (std::move (before)), newName (std::move (after)) {}
+
+        bool perform() override { apply (newName); return true; }
+        bool undo() override    { apply (oldName); return true; }
+        int  getSizeInUnits() override { return 1; }
+
+        void apply (const juce::String& n)
+        {
+            proc.padNames[(std::size_t) pad] = n;
+            if (proc.restoringState.load() == 0)
+                proc.hostStateDirty.store (true);
+        }
+
+        ASamplerProcessor& proc;
+        int pad;
+        juce::String oldName, newName;
+    };
+
+    void ASamplerProcessor::setPadNameUndoable (int padIndex, const juce::String& name)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return;
+        const auto clean = name.trim().substring (0, 64);
+        if (padNames[(std::size_t) padIndex] == clean) return;
+        undoManager.perform (new PadNameAction (*this, padIndex, padNames[(std::size_t) padIndex], clean));
+    }
 
     void ASamplerProcessor::setLayerAudioUndoable (int padIndex, int layerIndex,
                                                    std::shared_ptr<const Sample> sample,
@@ -3240,8 +3345,8 @@ namespace asampler
 
     int ASamplerProcessor::getCurrentChopCount() const
     {
-        if (chopCountParam == nullptr) return chopCountFromIndex (kDefaultChopIndex);
-        return chopCountFromIndex (juce::roundToInt (chopCountParam->load()));
+        if (chopCountParam == nullptr) return 16;
+        return juce::jlimit (2, kNumPads, juce::roundToInt (chopCountParam->load()));
     }
 
     int ASamplerProcessor::getCurrentEditLayer() const
@@ -3285,6 +3390,7 @@ namespace asampler
         {
             case static_cast<int> (ChopMode::Transients):         return ChopMode::Transients;
             case static_cast<int> (ChopMode::TransientsSpectral): return ChopMode::TransientsSpectral;
+            case static_cast<int> (ChopMode::BeatGrid):           return ChopMode::BeatGrid;
             default:                                              return ChopMode::Equal;
         }
     }
@@ -3309,139 +3415,910 @@ namespace asampler
         if (numSlices < 1 || numSlices > kNumPads)
             return ChopResult::InvalidSliceCount;
 
+        const auto plan = planChop (sourcePadIndex, numSlices, mode);
+        if (! plan.valid)
+        {
+            setStatus ("Cannot chop: " + plan.problem);
+            return plan.sourceMissing ? ChopResult::SourcePadEmpty : ChopResult::InvalidSliceCount;
+        }
+
         // Chop reads from and writes to layer 0 only. Chops are single-sample-
         // per-pad workflows; velocity layers above layer 0 aren't touched, so a
         // user who has carefully built up layered drums can chop a break onto
         // pad 1's layer 0 without nuking the higher layers.
         constexpr int kChopLayer = 0;
-        auto& sourceLayer = pads[sourcePadIndex].layers[kChopLayer];
-        if (sourceLayer.filePath.isEmpty())
-        {
-            setStatus ("Cannot chop: Pad " + juce::String (sourcePadIndex + 1)
-                       + " has no loaded sample on layer 1");
-            return ChopResult::SourcePadEmpty;
-        }
+        const auto& sourceLayer = pads[(std::size_t) sourcePadIndex].layers[kChopLayer];
 
-        // Everything below rewrites the start/end window (and sample) on up to
-        // 16 pads. Group it into one undo transaction so a single Undo puts all
-        // of them back — this is the most destructive action in the plugin and
-        // the hardest to notice without sight.
-        beginUndoTransaction (
-            "Chop Pad " + juce::String (sourcePadIndex + 1)
-            + " across " + juce::String (numSlices) + " pads");
-
-        // Snapshot the source — capturing the shared_ptr before we start writing
-        // means we're safe even if the source pad is also one of the destinations
-        // and gets its sample atomic overwritten partway through.
+        // Snapshot the source: the source pad may also be a destination.
         auto sourceSample   = sourceLayer.sample.load();
         auto sourceFilePath = sourceLayer.filePath;
 
-        // Build per-slice [start, end] normalised boundaries. In Equal mode
-        // each slice is 1/N wide; in Transients mode we run onset detection
-        // on the source sample and use the top-N hits as slice starts. If
-        // we can't find enough hits, we fall back to Equal so the chop still
-        // produces a usable result (with a status message saying so).
-        std::vector<float> startNorms (static_cast<std::size_t> (numSlices));
-        std::vector<float> endNorms   (static_cast<std::size_t> (numSlices));
-
-        const float step          = 1.0f / static_cast<float> (numSlices);
-        bool        usedTransients = false;
-        int         hitsFound      = 0;
+        const float rs = plan.regionStart, re = plan.regionEnd;
+        int slices = (int) plan.pads.size();
+        std::vector<float> bounds;
+        juce::String how;
 
         const bool wantsTransients = (mode == ChopMode::Transients
                                        || mode == ChopMode::TransientsSpectral);
 
-        if (wantsTransients && sourceSample != nullptr && ! sourceSample->isEmpty())
+        if (wantsTransients)
         {
-            // Copy the Sample's audio into an AudioBuffer the detector can
-            // read. A copy keeps the const-correctness of Sample::getReadPointer
-            // intact; for chop (a one-shot message-thread action) the extra
-            // alloc is negligible.
+            const char* transientLabel = (mode == ChopMode::TransientsSpectral)
+                                           ? "transients (spectral)" : "transients";
+
+            // Detect on the region only: a hit outside Start..End is not
+            // something the user asked to chop.
             const int numCh = sourceSample->getNumChannels();
             const int numS  = sourceSample->getNumSamples();
-            juce::AudioBuffer<float> audioCopy (numCh, numS);
+            const int s0    = juce::jlimit (0, numS, juce::roundToInt (rs * (float) (numS - 1)));
+            const int e0    = juce::jlimit (s0, numS, juce::roundToInt (re * (float) (numS - 1)) + 1);
+            juce::AudioBuffer<float> audioCopy (numCh, juce::jmax (1, e0 - s0));
+            audioCopy.clear();
             for (int ch = 0; ch < numCh; ++ch)
-                audioCopy.copyFrom (ch, 0, sourceSample->getReadPointer (ch), numS);
+                audioCopy.copyFrom (ch, 0, sourceSample->getReadPointer (ch) + s0, e0 - s0);
 
-            const auto onsetMethod = (mode == ChopMode::TransientsSpectral)
-                                       ? OnsetMethod::SpectralFlux
-                                       : OnsetMethod::LogEnergy;
-            const auto hits = detectTransients (audioCopy,
-                                                sourceSample->getSourceSampleRate(),
-                                                onsetMethod);
-            hitsFound = static_cast<int> (hits.size());
+            const auto hits = detectTransients (audioCopy, sourceSample->getSourceSampleRate(),
+                                                mode == ChopMode::TransientsSpectral ? OnsetMethod::SpectralFlux
+                                                                                     : OnsetMethod::LogEnergy);
+            const int hitsFound = (int) hits.size();
 
-            if (hitsFound >= numSlices)
+            if (hitsFound >= slices)
             {
-                // Take the top-N strongest, then sort back into time order so
-                // they form a sequence of monotonic slice boundaries.
+                // Take the strongest, then sort back into time order so they
+                // form a sequence of monotonic slice boundaries.
                 auto sorted = hits;
-                std::partial_sort (sorted.begin(), sorted.begin() + numSlices, sorted.end(),
-                    [] (const TransientHit& a, const TransientHit& b)
-                    { return a.strength > b.strength; });
-                sorted.resize (static_cast<std::size_t> (numSlices));
+                std::partial_sort (sorted.begin(), sorted.begin() + slices, sorted.end(),
+                    [] (const TransientHit& a, const TransientHit& b) { return a.strength > b.strength; });
+                sorted.resize ((std::size_t) slices);
                 std::sort (sorted.begin(), sorted.end(),
-                    [] (const TransientHit& a, const TransientHit& b)
-                    { return a.sampleIndex < b.sampleIndex; });
+                    [] (const TransientHit& a, const TransientHit& b) { return a.sampleIndex < b.sampleIndex; });
 
-                const float lengthMinusOne = static_cast<float> (juce::jmax (1, numS - 1));
-                for (int i = 0; i < numSlices; ++i)
-                {
-                    startNorms[(std::size_t) i] = static_cast<float> (sorted[(std::size_t) i].sampleIndex)
-                                                / lengthMinusOne;
-                    endNorms  [(std::size_t) i] = (i + 1 < numSlices)
-                        ? static_cast<float> (sorted[(std::size_t) (i + 1)].sampleIndex) / lengthMinusOne
-                        : 1.0f;
-                }
-                usedTransients = true;
+                const float lengthMinusOne = (float) juce::jmax (1, numS - 1);
+                for (const auto& h : sorted)
+                    bounds.push_back ((float) (s0 + h.sampleIndex) / lengthMinusOne);
+                bounds.push_back (re);
+                how = transientLabel;
             }
-        }
-
-        if (! usedTransients)
-        {
-            for (int i = 0; i < numSlices; ++i)
+            else
             {
-                startNorms[(std::size_t) i] = step * static_cast<float> (i);
-                endNorms  [(std::size_t) i] = (i + 1 == numSlices) ? 1.0f
-                                                                   : step * static_cast<float> (i + 1);
+                how = "equal (only " + juce::String (hitsFound) + " " + transientLabel + " found)";
             }
         }
-
-        for (int i = 0; i < numSlices; ++i)
+        else if (mode == ChopMode::BeatGrid)
         {
-            // Sample handoff: every destination pad's layer 0 shares the same
-            // Sample. The voice copies its own shared_ptr at trigger time, so a
-            // later sample swap on any of these pads is safe. Higher layers on
-            // destination pads are intentionally left untouched.
-            setLayerAudio (i, kChopLayer, sourceSample, sourceFilePath);
-
-            // Via setRangedParam so these land in the undo transaction opened
-            // above — writing the parameter object directly would not.
-            setRangedParam (param_ids::padStart (i + 1), startNorms[(std::size_t) i]);
-            setRangedParam (param_ids::padEnd   (i + 1), endNorms  [(std::size_t) i]);
+            const double sampleSeconds = sourceSample->getNumSamples() / sourceSample->getSourceSampleRate();
+            const float  gridNorm = (float) (beatsForGrid (getCurrentChopGrid()) * 60.0 / plan.bpm / sampleSeconds);
+            for (int i = 0; i < slices; ++i)
+                bounds.push_back (rs + gridNorm * (float) i);
+            // The last slice runs to End when the grid covers the region;
+            // when the pads ran out first it stops on its own grid line.
+            bounds.push_back (slices < plan.wanted ? juce::jmin (re, rs + gridNorm * (float) slices) : re);
+            how = kChopGridLabels[(int) getCurrentChopGrid()] + " slices at "
+                + juce::String (plan.bpm, 2) + " BPM (the pad's Original BPM)";
         }
 
-        // Status messages spell out what actually happened so the screen
-        // reader announces the real outcome (especially the transient-fallback
-        // case, where the user asked for one thing and got another).
-        juce::String how;
-        const char* transientLabel = (mode == ChopMode::TransientsSpectral)
-                                       ? "transients (spectral)"
-                                       : "transients";
-        if (wantsTransients && usedTransients)
-            how = transientLabel;
-        else if (wantsTransients)
-            how = "equal (only " + juce::String (hitsFound) + " "
-                + transientLabel + " found)";
-        else
-            how = "equal";
+        if (bounds.empty())
+        {
+            for (int i = 0; i < slices; ++i)
+                bounds.push_back (rs + (re - rs) * (float) i / (float) slices);
+            bounds.push_back (re);
+            if (how.isEmpty())
+                how = "equal";
+        }
 
-        setStatus ("Chopped Pad " + juce::String (sourcePadIndex + 1)
-                   + " sample into " + juce::String (numSlices)
-                   + " slices across pads 1-" + juce::String (numSlices)
-                   + " using " + how
-                   + ". Undo restores the previous pad settings");
+        return applyChop (sourcePadIndex, sourceSample, sourceFilePath, rs, re, bounds, plan.pads, how,
+                          plan.wanted);
+    }
+
+    ASamplerProcessor::ChopResult
+    ASamplerProcessor::applyChop (int sourcePadIndex, std::shared_ptr<const Sample> sample, const juce::String& path,
+                                  float regionStart, float regionEnd,
+                                  const std::vector<float>& bounds, const std::vector<int>& destPads,
+                                  const juce::String& how, int wanted)
+    {
+        const int slices = (int) bounds.size() - 1;
+        jassert (slices >= 1 && slices <= (int) destPads.size());
+
+        // Everything below rewrites the sample and window on up to 32 pads.
+        // One undo transaction puts all of them back, samples included: this
+        // is the most destructive action in the plugin and the hardest to
+        // notice without sight.
+        beginUndoTransaction ("Chop Pad " + juce::String (sourcePadIndex + 1)
+                              + " across " + juce::String (slices) + " pads");
+
+        std::vector<int> used (destPads.begin(), destPads.begin() + slices);
+
+        // Slices are named after what they were cut from, so each pad says
+        // which part it is; a name a destination had described its old sound.
+        auto baseName = padNames[(std::size_t) sourcePadIndex].upToLastOccurrenceOf (" slice ", false, false);
+        if (baseName.isEmpty())
+            baseName = juce::File (path).getFileNameWithoutExtension();
+
+        for (int i = 0; i < slices; ++i)
+        {
+            const int pad = used[(std::size_t) i];
+            // Every destination's layer 1 shares the one Sample; voices hold
+            // their own reference, so a later swap on any pad is safe. Higher
+            // layers on destination pads are left alone.
+            setLayerAudioUndoable (pad, 0, sample, path);
+            setRangedParam (param_ids::padStart (pad + 1), bounds[(std::size_t) i]);
+            setRangedParam (param_ids::padEnd   (pad + 1), bounds[(std::size_t) i + 1]);
+
+            chopOrigins[(std::size_t) pad] = { sample, regionStart, regionEnd,
+                                               bounds[(std::size_t) i], bounds[(std::size_t) i + 1] };
+            setPadNameUndoable (pad, baseName + " slice " + juce::String (i + 1));
+        }
+
+        auto text = "Chopped Pad " + juce::String (sourcePadIndex + 1);
+        if (regionStart > 0.0f || regionEnd < 1.0f)
+        {
+            const double secs = sample->getNumSamples() / sample->getSourceSampleRate();
+            text << ", " << formatTime ((float) (regionStart * secs)) << " to "
+                 << formatTime ((float) (regionEnd * secs)) << ",";
+        }
+        text << " into " << slices << (slices == 1 ? " slice" : " slices") << " on "
+             << describePadList (used) << " using " << how << ".";
+        if (slices < wanted)
+            text << " Only " << slices << " of the " << wanted << " slices fitted on the pads available.";
+        text << " Undo restores the pads.";
+        setStatus (text);
         return ChopResult::Success;
+    }
+
+    ChopDestination ASamplerProcessor::getCurrentChopDestination() const
+    {
+        const int i = chopDestinationParam != nullptr ? juce::roundToInt (chopDestinationParam->load()) : 0;
+        return static_cast<ChopDestination> (juce::jlimit (0, 2, i));
+    }
+
+    ChopGrid ASamplerProcessor::getCurrentChopGrid() const
+    {
+        const int i = chopGridParam != nullptr ? juce::roundToInt (chopGridParam->load()) : 0;
+        return static_cast<ChopGrid> (juce::jlimit (0, 5, i));
+    }
+
+    void ASamplerProcessor::regionForChop (int padIndex, const Sample& sample,
+                                           float& start, float& end, bool& whole) const
+    {
+        const auto& pp = padParams[(std::size_t) padIndex];
+        start = juce::jlimit (0.0f, 1.0f, juce::jmin (pp.start->load(), pp.end->load()));
+        end   = juce::jlimit (0.0f, 1.0f, juce::jmax (pp.start->load(), pp.end->load()));
+
+        // A window a chop set, still unchanged: chop the region that chop cut,
+        // so "16 slices, no, 8" re-cuts the loop instead of slice 1 of it.
+        const auto& origin = chopOrigins[(std::size_t) padIndex];
+        if (auto s = origin.sample.lock(); s.get() == &sample
+            && std::abs (start - origin.start) < 1.0e-5f && std::abs (end - origin.end) < 1.0e-5f)
+        {
+            start = origin.regionStart;
+            end   = origin.regionEnd;
+        }
+
+        if (end - start < 1.0e-4f)
+        {
+            start = 0.0f;
+            end   = 1.0f;
+        }
+        whole = start <= 0.0f && end >= 1.0f;
+    }
+
+    std::vector<int> ASamplerProcessor::chopDestinationPads (int sourcePadIndex, int wanted) const
+    {
+        std::vector<int> out;
+        switch (getCurrentChopDestination())
+        {
+            case ChopDestination::FromPad1:
+                for (int p = 0; p < kNumPads && (int) out.size() < wanted; ++p)
+                    out.push_back (p);
+                break;
+            case ChopDestination::FromSelected:
+                for (int p = sourcePadIndex; p < kNumPads && (int) out.size() < wanted; ++p)
+                    out.push_back (p);
+                break;
+            case ChopDestination::EmptyPads:
+                for (int k = 1; k < kNumPads && (int) out.size() < wanted; ++k)
+                {
+                    const int p = (sourcePadIndex + k) % kNumPads;
+                    if (! padHoldsLoadedSample (p))
+                        out.push_back (p);
+                }
+                break;
+        }
+        return out;
+    }
+
+    ASamplerProcessor::ChopPlan ASamplerProcessor::planChop (int sourcePadIndex) const
+    {
+        return planChop (sourcePadIndex, getCurrentChopCount(), getCurrentChopMode());
+    }
+
+    ASamplerProcessor::ChopPlan
+    ASamplerProcessor::planChop (int sourcePadIndex, int numSlices, ChopMode mode) const
+    {
+        ChopPlan plan;
+        plan.source = sourcePadIndex;
+        plan.mode   = mode;
+        if (! juce::isPositiveAndBelow (sourcePadIndex, kNumPads))
+        {
+            plan.problem = "no such pad";
+            return plan;
+        }
+
+        const auto padName = "Pad " + juce::String (sourcePadIndex + 1);
+        const auto& layer  = pads[(std::size_t) sourcePadIndex].layers[0];
+        const auto  sample = layer.sample.load();
+        if (layer.filePath.isEmpty() || layer.missing || sample == nullptr || sample->isEmpty())
+        {
+            plan.problem = padName + " has no loaded sample on layer 1";
+            plan.sourceMissing = true;
+            return plan;
+        }
+
+        regionForChop (sourcePadIndex, *sample, plan.regionStart, plan.regionEnd, plan.wholeSample);
+        const double sampleSeconds = sample->getNumSamples() / sample->getSourceSampleRate();
+        plan.regionSeconds = (plan.regionEnd - plan.regionStart) * sampleSeconds;
+
+        plan.wanted = numSlices;
+        if (mode == ChopMode::BeatGrid)
+        {
+            plan.bpm = (double) padParams[(std::size_t) sourcePadIndex].originalBpm->load();
+            const double grid = beatsForGrid (getCurrentChopGrid()) * 60.0 / juce::jmax (1.0, plan.bpm);
+            plan.wanted = juce::jmax (1, juce::roundToInt (plan.regionSeconds / grid));
+        }
+
+        plan.pads = chopDestinationPads (sourcePadIndex, plan.wanted);
+        if (plan.pads.empty())
+        {
+            plan.problem = getCurrentChopDestination() == ChopDestination::EmptyPads
+                             ? juce::String ("no empty pads left") : juce::String ("no pads after ") + padName;
+            return plan;
+        }
+        plan.valid = true;
+        return plan;
+    }
+
+    juce::String ASamplerProcessor::describePadList (const std::vector<int>& list)
+    {
+        if (list.empty()) return "no pads";
+        if (list.size() == 1) return "Pad " + juce::String (list[0] + 1);
+
+        // Runs of consecutive pads read as ranges: "pads 3, 5 and 9 to 12".
+        juce::StringArray parts;
+        for (std::size_t i = 0; i < list.size();)
+        {
+            std::size_t j = i;
+            while (j + 1 < list.size() && list[j + 1] == list[j] + 1)
+                ++j;
+            if (j == i)          parts.add (juce::String (list[i] + 1));
+            else if (j == i + 1) { parts.add (juce::String (list[i] + 1)); parts.add (juce::String (list[j] + 1)); }
+            else                 parts.add (juce::String (list[i] + 1) + " to " + juce::String (list[j] + 1));
+            i = j + 1;
+        }
+        juce::String text = "pads ";
+        for (int i = 0; i < parts.size(); ++i)
+        {
+            if (i > 0) text << (i == parts.size() - 1 ? " and " : ", ");
+            text << parts[i];
+        }
+        return text;
+    }
+
+    juce::String ASamplerProcessor::describeChop (int sourcePadIndex) const
+    {
+        const auto padName = "Pad " + juce::String (sourcePadIndex + 1);
+        const auto plan = planChop (sourcePadIndex);
+        if (! plan.valid)
+            return "Chop " + padName + " (" + plan.problem + ")";
+
+        juce::String text = "Chop " + padName;
+        if (! plan.wholeSample)
+            text << " from Start to End";
+        if (plan.mode == ChopMode::BeatGrid)
+            text << " into " << (int) plan.pads.size() << " " << kChopGridLabels[(int) getCurrentChopGrid()]
+                 << " slices at " << juce::String (plan.bpm, 1) << " BPM";
+        else
+            text << " into " << (int) plan.pads.size();
+        text << ", replacing " << describePadList (plan.pads);
+        return text;
+    }
+
+    ASamplerProcessor::ChopResult
+    ASamplerProcessor::chopAtPoints (int sourcePadIndex, std::vector<float> pointsNorm)
+    {
+        if (! juce::isPositiveAndBelow (sourcePadIndex, kNumPads))
+            return ChopResult::InvalidSourcePad;
+
+        const auto plan = planChop (sourcePadIndex, kNumPads, ChopMode::Equal);
+        if (! plan.valid)
+        {
+            setStatus ("Cannot chop: " + plan.problem);
+            return ChopResult::SourcePadEmpty;
+        }
+
+        const auto& layer = pads[(std::size_t) sourcePadIndex].layers[0];
+        auto sample = layer.sample.load();
+        auto path   = layer.filePath;
+        const float rs = plan.regionStart, re = plan.regionEnd;
+
+        // Slice 1 starts at Start. Points closer than 10 ms to Start, End or
+        // each other would make slices too short to hear, so they merge.
+        const float minGap = (float) (0.01 / (sample->getNumSamples() / sample->getSourceSampleRate()));
+        std::sort (pointsNorm.begin(), pointsNorm.end());
+        std::vector<float> bounds { rs };
+        for (float p : pointsNorm)
+            if (p > bounds.back() + minGap && p < re - minGap)
+                bounds.push_back (p);
+        bounds.push_back (re);
+
+        const int wanted = (int) bounds.size() - 1;
+        const auto dest = chopDestinationPads (sourcePadIndex, wanted);
+        if (dest.empty())
+        {
+            setStatus ("Cannot chop: no pads to put the slices on");
+            return ChopResult::InvalidSliceCount;
+        }
+        if ((int) dest.size() < wanted)
+        {
+            // The slices that fit keep their own ends.
+            bounds.resize (dest.size() + 1);
+        }
+        return applyChop (sourcePadIndex, sample, path, rs, re, bounds, dest, "your marks", wanted);
+    }
+
+    // ---------------- Tap chop ----------------
+
+    double ASamplerProcessor::getPreviewPlaySeconds() const
+    {
+        if (! previewActive.load (std::memory_order_acquire))
+            return -1.0;
+        const auto snippet = previewSampleBuffer.load();
+        if (snippet == nullptr)
+            return -1.0;
+
+        // A preview just posted has not been started by the audio thread yet.
+        if (previewPublishedGeneration.load() != previewGeneration.load())
+            return 0.0;
+
+        const double rate    = snippet->getSourceSampleRate();
+        const double elapsed = juce::jlimit (0.0, 0.1, (juce::Time::getMillisecondCounterHiRes()
+                                                        - previewPublishedMs.load()) * 0.001);
+        return juce::jmin (previewPublishedPosition.load() / rate + elapsed,
+                           snippet->getNumSamples() / rate);
+    }
+
+    double ASamplerProcessor::tapRegionSeconds() const
+    {
+        if (tapSample == nullptr) return 0.0;
+        return (tapRegionEnd - tapRegionStart) * tapSample->getNumSamples() / tapSample->getSourceSampleRate();
+    }
+
+    void ASamplerProcessor::tapPlayFrom (double secondsIntoRegion, double maxSeconds)
+    {
+        if (tapSample == nullptr) return;
+        const double rate  = tapSample->getSourceSampleRate();
+        const int    total = tapSample->getNumSamples();
+        const int    first = juce::jlimit (0, total, (int) std::lround (tapRegionStart * (total - 1)
+                                                                       + secondsIntoRegion * rate));
+        int last = juce::jlimit (first, total, (int) std::lround (tapRegionEnd * (total - 1)) + 1);
+        if (maxSeconds > 0.0)
+            last = juce::jmin (last, first + (int) (maxSeconds * rate));
+        if (last - first < 2)
+        {
+            stopPreview();
+            return;
+        }
+
+        juce::AudioBuffer<float> snippet (tapSample->getNumChannels(), last - first);
+        for (int ch = 0; ch < snippet.getNumChannels(); ++ch)
+            snippet.copyFrom (ch, 0, tapSample->getReadPointer (ch) + first, last - first);
+        tapPlayOffset = secondsIntoRegion;
+        playPreview (std::make_shared<const Sample> (std::move (snippet), rate));
+    }
+
+    bool ASamplerProcessor::startTapChop (int padIndex)
+    {
+        cancelTapChop();
+        const auto plan = planChop (padIndex, kNumPads, ChopMode::Equal);
+        if (! plan.valid)
+        {
+            setStatus ("Cannot tap chop: " + plan.problem);
+            return false;
+        }
+
+        const auto& layer = pads[(std::size_t) padIndex].layers[0];
+        tapPad         = padIndex;
+        tapSample      = layer.sample.load();
+        tapPath        = layer.filePath;
+        tapRegionStart = plan.regionStart;
+        tapRegionEnd   = plan.regionEnd;
+        tapMarks.clear();
+        tapSelected    = -1;
+
+        // Hits to snap taps to, found once up front.
+        tapOnsets.clear();
+        {
+            const int total = tapSample->getNumSamples();
+            const int s0 = juce::jlimit (0, total, (int) std::lround (tapRegionStart * (total - 1)));
+            const int e0 = juce::jlimit (s0, total, (int) std::lround (tapRegionEnd * (total - 1)) + 1);
+            juce::AudioBuffer<float> region (tapSample->getNumChannels(), juce::jmax (1, e0 - s0));
+            region.clear();
+            for (int ch = 0; ch < region.getNumChannels(); ++ch)
+                region.copyFrom (ch, 0, tapSample->getReadPointer (ch) + s0, e0 - s0);
+            for (const auto& h : detectTransients (region, tapSample->getSourceSampleRate()))
+                tapOnsets.push_back (h.sampleIndex / tapSample->getSourceSampleRate());
+        }
+
+        tapPlayFrom (0.0, 0.0);
+        setStatus ("Tap chop Pad " + juce::String (padIndex + 1) + ", " + formatTime ((float) tapRegionSeconds())
+                   + ": press Space at each hit. Slice 1 starts at Start. Enter chops, Escape cancels, "
+                     "Backspace removes a mark, Up and Down review the marks, Home plays again");
+        return true;
+    }
+
+    int ASamplerProcessor::tapChopMark()
+    {
+        if (! isTapChopping()) return 0;
+        const double played = getPreviewPlaySeconds();
+        if (played < 0.0)
+        {
+            // Playback has ended: Space starts it again rather than marking
+            // the end of the region.
+            tapChopPlayFromStart();
+            return (int) tapMarks.size();
+        }
+        return tapChopMarkAt (tapPlayOffset + played);
+    }
+
+    int ASamplerProcessor::tapChopMarkAt (double t)
+    {
+        if (! isTapChopping()) return 0;
+        const double len = tapRegionSeconds();
+        if (t <= 0.0 || t >= len)
+            return (int) tapMarks.size();
+
+        // A tap lands a little after the hit it means. Snap to a detected hit
+        // up to 80 ms before it, or 30 ms after.
+        double best = t, bestDistance = 1.0e9;
+        for (double o : tapOnsets)
+            if (o >= t - 0.08 && o <= t + 0.03 && std::abs (o - t) < bestDistance)
+            {
+                best = o;
+                bestDistance = std::abs (o - t);
+            }
+        t = best;
+
+        // Slice 1 already starts at Start, and a second tap on the same hit
+        // is not a new slice.
+        if (t < 0.05)
+            return (int) tapMarks.size();
+        for (double m : tapMarks)
+            if (std::abs (m - t) < 0.03)
+                return (int) tapMarks.size();
+
+        tapMarks.insert (std::upper_bound (tapMarks.begin(), tapMarks.end(), t), t);
+        tapSelected = (int) (std::find (tapMarks.begin(), tapMarks.end(), t) - tapMarks.begin());
+        setStatus (juce::String ((int) tapMarks.size() + 1) + " slices");
+        return (int) tapMarks.size();
+    }
+
+    void ASamplerProcessor::tapChopPlayFromStart()
+    {
+        if (! isTapChopping()) return;
+        tapPlayFrom (0.0, 0.0);
+    }
+
+    bool ASamplerProcessor::tapChopSelect (int delta)
+    {
+        if (! isTapChopping() || tapMarks.empty())
+        {
+            setStatus ("No marks yet: press Space at each hit while it plays");
+            return false;
+        }
+        tapSelected = juce::jlimit (0, (int) tapMarks.size() - 1,
+                                    tapSelected < 0 ? (delta > 0 ? 0 : (int) tapMarks.size() - 1)
+                                                    : tapSelected + delta);
+        const double t = tapMarks[(std::size_t) tapSelected];
+        tapPlayFrom (t, 1.5);
+        setStatus ("Mark " + juce::String (tapSelected + 1) + " of " + juce::String ((int) tapMarks.size())
+                   + ", " + formatTime ((float) t));
+        return true;
+    }
+
+    bool ASamplerProcessor::tapChopNudge (double seconds)
+    {
+        if (! isTapChopping() || ! juce::isPositiveAndBelow (tapSelected, (int) tapMarks.size()))
+        {
+            setStatus ("Choose a mark with Up or Down first");
+            return false;
+        }
+        const auto i  = (std::size_t) tapSelected;
+        const double lo = i > 0 ? tapMarks[i - 1] + 0.01 : 0.01;
+        const double hi = i + 1 < tapMarks.size() ? tapMarks[i + 1] - 0.01 : tapRegionSeconds() - 0.01;
+        tapMarks[i] = juce::jlimit (lo, juce::jmax (lo, hi), tapMarks[i] + seconds);
+        tapPlayFrom (tapMarks[i], 1.5);
+        setStatus ("Mark " + juce::String (tapSelected + 1) + ", " + formatTime ((float) tapMarks[i]));
+        return true;
+    }
+
+    bool ASamplerProcessor::tapChopRemove()
+    {
+        if (! isTapChopping() || tapMarks.empty())
+            return false;
+        const int i = juce::isPositiveAndBelow (tapSelected, (int) tapMarks.size()) ? tapSelected
+                                                                                    : (int) tapMarks.size() - 1;
+        tapMarks.erase (tapMarks.begin() + i);
+        tapSelected = tapMarks.empty() ? -1 : juce::jmin (i, (int) tapMarks.size() - 1);
+        setStatus ("Removed mark " + juce::String (i + 1) + ", " + juce::String ((int) tapMarks.size() + 1)
+                   + " slices");
+        return true;
+    }
+
+    ASamplerProcessor::ChopResult ASamplerProcessor::finishTapChop()
+    {
+        if (! isTapChopping())
+            return ChopResult::InvalidSourcePad;
+        if (tapMarks.empty())
+        {
+            setStatus ("No marks yet: press Space at each hit while it plays, or Escape to cancel");
+            return ChopResult::InvalidSliceCount;
+        }
+
+        // Marks are seconds into the region; the chop takes 0..1 of the sample.
+        const double secs = tapSample->getNumSamples() / tapSample->getSourceSampleRate();
+        std::vector<float> points;
+        for (double m : tapMarks)
+            points.push_back (tapRegionStart + (float) (m / secs));
+
+        const int pad = tapPad;
+        stopPreview();
+        tapPad = -1;
+        tapSample.reset();
+        tapMarks.clear();
+        tapSelected = -1;
+        return chopAtPoints (pad, std::move (points));
+    }
+
+    void ASamplerProcessor::cancelTapChop()
+    {
+        if (! isTapChopping()) return;
+        stopPreview();
+        tapPad = -1;
+        tapSample.reset();
+        tapMarks.clear();
+        tapSelected = -1;
+        setStatus ("Tap chop cancelled, nothing changed");
+    }
+
+    // ---------------- Tempo ----------------
+
+    bool ASamplerProcessor::setOriginalBpmFromSample (int padIndex)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const auto sample  = referenceSample (padIndex);
+        if (sample == nullptr || getPadContent (padIndex) != PadContent::Loaded)
+        {
+            setStatus (padName + " has no sample to find a tempo in");
+            return false;
+        }
+
+        const auto& pp = padParams[(std::size_t) padIndex];
+        const int total = sample->getNumSamples();
+        const int s0 = juce::jlimit (0, total, juce::roundToInt (juce::jmin (pp.start->load(), pp.end->load()) * (float) total));
+        const int e0 = juce::jlimit (s0, total, juce::roundToInt (juce::jmax (pp.start->load(), pp.end->load()) * (float) total));
+        const auto a = analyseSample (sample->getBuffer(), sample->getSourceSampleRate(), s0, e0);
+        if (! a.bpm)
+        {
+            setStatus (padName + ": no steady tempo found between Start and End (it needs 2 seconds or more "
+                                 "with a clear beat). Original BPM is unchanged");
+            return false;
+        }
+
+        const double bpm = juce::jlimit (40.0, 300.0, *a.bpm);
+        beginUndoTransaction ("Set " + padName + " Original BPM");
+        setRangedParam (param_ids::padOriginalBpm (padIndex + 1), (float) bpm);
+        const bool synced = pp.tempoSync->load() >= 0.5f;
+        setStatus (padName + " Original BPM set to " + juce::String (bpm, 2) + ", detected from the sample."
+                   + (synced ? juce::String() : juce::String (" Turn on Tempo Sync to make it follow the project")));
+        return true;
+    }
+
+    bool ASamplerProcessor::fitPadToBars (int padIndex, int bars)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads) || bars < 1) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const auto sample  = referenceSample (padIndex);
+        if (sample == nullptr || getPadContent (padIndex) != PadContent::Loaded)
+        {
+            setStatus (padName + " has no sample to fit");
+            return false;
+        }
+
+        const auto& pp = padParams[(std::size_t) padIndex];
+        const double seconds = std::abs (pp.end->load() - pp.start->load())
+                             * sample->getNumSamples() / sample->getSourceSampleRate();
+        const double bpm = bars * 4.0 * 60.0 / juce::jmax (1.0e-3, seconds);
+        const auto barsText = juce::String (bars) + (bars == 1 ? " bar" : " bars");
+        if (bpm < 40.0 || bpm > 300.0)
+        {
+            setStatus (padName + ": " + barsText + " in " + formatTime ((float) seconds) + " would be "
+                       + juce::String (bpm, 1) + " BPM, outside 40 to 300. Try "
+                       + (bpm > 300.0 ? "fewer" : "more") + " bars");
+            return false;
+        }
+
+        beginUndoTransaction ("Fit " + padName + " to " + barsText);
+        setRangedParam (param_ids::padOriginalBpm (padIndex + 1), (float) bpm);
+        setRangedParam (param_ids::padTempoSync (padIndex + 1), 1.0f);
+        const bool stretch = static_cast<StretchMode> (juce::roundToInt (pp.stretchMode->load())) == StretchMode::Stretch;
+        setStatus (padName + ": " + barsText + " in " + formatTime ((float) seconds) + " is "
+                   + juce::String (bpm, 2) + " BPM. Tempo Sync is on, so it follows the project tempo"
+                   + (stretch ? juce::String (" at its own pitch")
+                              : juce::String (" by speed, which moves its pitch; set Stretch Mode to Stretch "
+                                              "to keep the pitch")));
+        return true;
+    }
+
+    // ---------------- 16 Levels ----------------
+
+    bool ASamplerProcessor::sixteenLevels (int sourcePadIndex, LevelsType type)
+    {
+        if (! juce::isPositiveAndBelow (sourcePadIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (sourcePadIndex + 1);
+        if (getPadContent (sourcePadIndex) != PadContent::Loaded)
+        {
+            setStatus ("Cannot make 16 Levels: " + padName + " has no sample");
+            return false;
+        }
+
+        const auto dest = chopDestinationPads (sourcePadIndex, 16);
+        if (dest.empty())
+        {
+            setStatus ("Cannot make 16 Levels: no pads to put them on");
+            return false;
+        }
+
+        // Snapshot the source before writing: it may be one of the destinations.
+        const int src = sourcePadIndex + 1;
+        std::vector<std::pair<std::size_t, float>> values;
+        for (std::size_t i = 0; i < padParamSpecs().size(); ++i)
+        {
+            const auto id = padParamSpecs()[i].idFor (src);
+            // Each pad keeps the note it plays on, or all 16 would answer one key.
+            if (id == param_ids::padNote (src) || id == param_ids::padMode (src)
+                || id == param_ids::padLowNote (src) || id == param_ids::padHighNote (src))
+                continue;
+            if (auto* p = state.getParameter (id))
+                values.emplace_back (i, p->convertFrom0to1 (p->getValue()));
+        }
+
+        struct LayerCopy { std::shared_ptr<const Sample> sample; juce::String path; };
+        std::array<LayerCopy, kNumLayers> layers;
+        for (int L = 0; L < kNumLayers; ++L)
+        {
+            const auto& l = pads[(std::size_t) sourcePadIndex].layers[(std::size_t) L];
+            if (l.filePath.isNotEmpty() && ! l.missing)
+                layers[(std::size_t) L] = { l.sample.load(), l.filePath };
+        }
+
+        auto baseName = padNames[(std::size_t) sourcePadIndex];
+        if (baseName.isEmpty())
+            baseName = juce::File (layers[0].path.isNotEmpty() ? layers[0].path : getPadSampleFile (sourcePadIndex)
+                                                                                      .getFullPathName())
+                           .getFileNameWithoutExtension();
+
+        const auto& sp = padParams[(std::size_t) sourcePadIndex];
+        const float pitch0  = sp.pitch->load();
+        const float vol0    = sp.volume->load();
+        const auto  fmode0  = static_cast<FilterMode> (juce::roundToInt (sp.filterMode->load()));
+        const int   n       = (int) dest.size();
+        const char* typeName[] = { "pitch", "volume", "filter", "decay" };
+
+        beginUndoTransaction ("16 Levels of " + padName);
+
+        juce::String firstText, lastText;
+        for (int i = 0; i < n; ++i)
+        {
+            const int pad = dest[(std::size_t) i];
+            const int p   = pad + 1;
+            for (const auto& [specIndex, v] : values)
+                setRangedParam (padParamSpecs()[specIndex].idFor (p), v);
+            for (int L = 0; L < kNumLayers; ++L)
+                setLayerAudioUndoable (pad, L, layers[(std::size_t) L].sample, layers[(std::size_t) L].path);
+
+            const float t = n > 1 ? (float) i / (float) (n - 1) : 1.0f;
+            juce::String step;
+            switch (type)
+            {
+                case LevelsType::Pitch:
+                {
+                    const float v = juce::jlimit (-24.0f, 24.0f, pitch0 + (float) i);
+                    setRangedParam (param_ids::padPitch (p), v);
+                    step = (v - pitch0 >= 0.0f ? "+" : "") + juce::String (juce::roundToInt (v - pitch0)) + " st";
+                    break;
+                }
+                case LevelsType::Volume:
+                {
+                    const float db = juce::jmax (-60.0f, vol0 + 20.0f * std::log10 ((float) (i + 1) / (float) n));
+                    setRangedParam (param_ids::padVolume (p), db);
+                    step = "level " + juce::String (i + 1);
+                    break;
+                }
+                case LevelsType::Filter:
+                {
+                    if (fmode0 == FilterMode::Off)
+                        setRangedParam (param_ids::padFilterMode (p), (float) static_cast<int> (FilterMode::LowPass));
+                    const float hz = 200.0f * std::pow (100.0f, t);
+                    setRangedParam (param_ids::padFilterCutoff (p), hz);
+                    step = hz >= 1000.0f ? juce::String (hz / 1000.0f, 1) + " kHz"
+                                         : juce::String (juce::roundToInt (hz)) + " Hz";
+                    break;
+                }
+                case LevelsType::Decay:
+                {
+                    const float secs = 0.03f * std::pow (100.0f, t);
+                    setRangedParam (param_ids::padSustain (p), 0.0f);
+                    setRangedParam (param_ids::padDecay (p), secs);
+                    step = "decay " + formatTime (secs);
+                    break;
+                }
+            }
+            setPadNameUndoable (pad, baseName + " " + step);
+            if (i == 0)     firstText = step;
+            if (i == n - 1) lastText  = step;
+        }
+
+        setStatus ("16 Levels of " + padName + " by " + typeName[(int) type] + " on " + describePadList (dest)
+                   + ", from " + firstText + " to " + lastText
+                   + (n < 16 ? ". Only " + juce::String (n) + " pads were available" : juce::String())
+                   + ". Undo restores the pads");
+        return true;
+    }
+
+    // ---------------- Section edits ----------------
+
+    juce::File ASamplerProcessor::getEditsFolder()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                   .getChildFile ("ASampler").getChildFile ("edits");
+    }
+
+    bool ASamplerProcessor::editSampleSection (int padIndex, SectionEdit op)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const int  layerIndex = getCurrentEditLayer();
+        const auto padName = "Pad " + juce::String (padIndex + 1)
+                           + (layerIndex > 0 ? ", layer " + juce::String (layerIndex + 1) : juce::String());
+
+        if (isPreviewing (padIndex))
+        {
+            setStatus ("Keep or cancel the sample you are trying on Pad " + juce::String (padIndex + 1) + " first");
+            return false;
+        }
+
+        const auto& layer = pads[(std::size_t) padIndex].layers[(std::size_t) layerIndex];
+        const auto sample = layer.sample.load();
+        if (layer.filePath.isEmpty() || layer.missing || sample == nullptr || sample->isEmpty())
+        {
+            setStatus (padName + " has no sample to edit");
+            return false;
+        }
+
+        const auto& pp   = padParams[(std::size_t) padIndex];
+        const int total  = sample->getNumSamples();
+        const int chans  = sample->getNumChannels();
+        const double sr  = sample->getSourceSampleRate();
+        const int s0 = juce::jlimit (0, total, juce::roundToInt (juce::jmin (pp.start->load(), pp.end->load()) * (float) total));
+        const int e0 = juce::jlimit (s0, total, juce::roundToInt (juce::jmax (pp.start->load(), pp.end->load()) * (float) total));
+        const int len = e0 - s0;
+        if (len < 2)
+        {
+            setStatus (padName + ": Start and End are at the same place, so there is nothing to edit");
+            return false;
+        }
+        if (op == SectionEdit::Cut && len >= total)
+        {
+            setStatus (padName + ": Start to End is the whole sample, so cutting it would leave nothing");
+            return false;
+        }
+
+        juce::AudioBuffer<float> out;
+        const auto& in = sample->getBuffer();
+        const char* verb = "";
+        const char* suffix = "";
+        switch (op)
+        {
+            case SectionEdit::Reverse:
+                out.makeCopyOf (in);
+                for (int ch = 0; ch < chans; ++ch)
+                    out.reverse (ch, s0, len);
+                verb = "Reversed"; suffix = "reversed";
+                break;
+            case SectionEdit::Silence:
+                out.makeCopyOf (in);
+                out.clear (s0, len);
+                verb = "Silenced"; suffix = "silenced";
+                break;
+            case SectionEdit::FadeIn:
+                out.makeCopyOf (in);
+                out.applyGainRamp (s0, len, 0.0f, 1.0f);
+                verb = "Faded in"; suffix = "fade in";
+                break;
+            case SectionEdit::FadeOut:
+                out.makeCopyOf (in);
+                out.applyGainRamp (s0, len, 1.0f, 0.0f);
+                verb = "Faded out"; suffix = "fade out";
+                break;
+            case SectionEdit::Cut:
+                out.setSize (chans, total - len);
+                for (int ch = 0; ch < chans; ++ch)
+                {
+                    out.copyFrom (ch, 0, in, ch, 0, s0);
+                    out.copyFrom (ch, s0, in, ch, e0, total - e0);
+                }
+                verb = "Cut out"; suffix = "cut";
+                break;
+            case SectionEdit::Crop:
+                out.setSize (chans, len);
+                for (int ch = 0; ch < chans; ++ch)
+                    out.copyFrom (ch, 0, in, ch, s0, len);
+                verb = "Cropped to"; suffix = "crop";
+                break;
+        }
+
+        const auto stem = juce::File (layer.filePath).getFileNameWithoutExtension();
+        const auto file = getEditsFolder().getChildFile (juce::File::createLegalFileName (stem + " " + suffix) + ".wav")
+                              .getNonexistentSibling();
+        if (! writeWav24 (file, out, out.getNumSamples(), sr))
+        {
+            setStatus ("Could not save the edited sample to " + file.getParentDirectory().getFullPathName());
+            return false;
+        }
+
+        const auto range = formatTime ((float) (s0 / sr)) + " to " + formatTime ((float) (e0 / sr));
+
+        beginUndoTransaction (juce::String (verb) + " section of " + padName);
+        setLayerAudioUndoable (padIndex, layerIndex, std::make_shared<const Sample> (std::move (out), sr),
+                               file.getFullPathName());
+        if (op == SectionEdit::Cut || op == SectionEdit::Crop)
+        {
+            // The old window no longer means anything in the new sample.
+            setRangedParam (param_ids::padStart (padIndex + 1), 0.0f);
+            setRangedParam (param_ids::padEnd (padIndex + 1), 1.0f);
+            setRangedParam (param_ids::padLoopStart (padIndex + 1), 0.0f);
+            setRangedParam (param_ids::padLoopEnd (padIndex + 1), 1.0f);
+        }
+
+        setStatus (juce::String (verb) + " " + range + " of " + padName + ", saved as " + file.getFileName()
+                   + ". Undo puts the original back");
+        return true;
+    }
+
+    int ASamplerProcessor::exportAllPads (const juce::File& folder)
+    {
+        if (! folder.createDirectory())
+        {
+            setStatus ("Could not create " + folder.getFullPathName());
+            return 0;
+        }
+
+        int written = 0, failed = 0;
+        for (int p = 0; p < kNumPads; ++p)
+        {
+            if (getPadContent (p) != PadContent::Loaded)
+                continue;
+            const auto file = folder.getChildFile (getPadAudioFileStem (p) + ".wav");
+            if (savePadAudio (p, file, false)) ++written;
+            else                               ++failed;
+        }
+
+        if (written == 0 && failed == 0)
+            setStatus ("No pads hold a sample, so nothing was exported");
+        else
+            setStatus ("Exported " + juce::String (written) + (written == 1 ? " pad" : " pads") + " to "
+                       + folder.getFullPathName() + " as WAV files"
+                       + (failed > 0 ? ", " + juce::String (failed) + " could not be written" : juce::String()));
+        return written;
     }
 
     juce::File ASamplerProcessor::getPadSampleFile (int padIndex) const
@@ -4299,7 +5176,11 @@ namespace asampler
 
         auto params = root.getChildWithName (state.state.getType());
         if (params.isValid())
-            state.replaceState (params.createCopy());
+        {
+            auto copy = params.createCopy();
+            migrateLegacyParameters (copy);
+            state.replaceState (copy);
+        }
 
         // A template carries settings only and keeps the user's samples.
         if (root.getProperty ("template", false))
@@ -5561,6 +6442,7 @@ namespace asampler
                                             (int) root.getProperty ("currentProgram", 0)));
         root.removeProperty ("currentProgram", nullptr);
 
+        migrateLegacyParameters (root);
         state.replaceState (root);
 
         // Nodes the saved state lacked were just recreated without a "value"

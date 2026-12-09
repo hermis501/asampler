@@ -20,6 +20,7 @@ add_executable(ASamplerTests
     test_sampling.cpp
     test_layers.cpp
     test_workflow.cpp
+    test_chopping.cpp
 )
 
 # Link the plugin's SharedCode static library so tests can construct the real

@@ -211,7 +211,12 @@
     <tr><td>Learn note (K)</td><td>Sets the pad's Note, Low Note or High Note from the next note you play on a MIDI keyboard. See <a href="#pads">section 11</a>.</td></tr>
     <tr><td>Apply settings to other pads</td><td>Copies one setting, or a whole section, from this pad to all pads or to this bank. See <a href="#tools">section 18</a>.</td></tr>
     <tr><td>Reset</td><td>Returns the layer to the built-in test tone. Undo brings the sample back.</td></tr>
-    <tr><td>Chop</td><td>Slices this pad's sample across pads 1 to N. The label says which pads it will replace.</td></tr>
+    <tr><td>Chop</td><td>Slices this pad's sample between Start and End across pads chosen by Chop Destination. The label says which pads it will replace. See <a href="#chop">section 10</a>.</td></tr>
+    <tr><td>Tap chop (H)</td><td>Plays the pad; Space marks each slice, Enter chops there. See <a href="#tapchop">Tap chop</a>. In the pad menu only.</td></tr>
+    <tr><td>Tempo</td><td>Sets Original BPM from the detected tempo, or from how many bars lie between Start and End. In the pad menu only.</td></tr>
+    <tr><td>Edit between Start and End</td><td>Reverses, silences, fades in or out, cuts out or crops to the part of the sample between Start and End. See <a href="#tools">section 18</a>. In the pad menu only.</td></tr>
+    <tr><td>16 Levels</td><td>Copies the pad onto 16 pads in steps of pitch, volume, filter or decay. See <a href="#levels">16 Levels</a>. In the pad menu only.</td></tr>
+    <tr><td>Export all pads</td><td>Saves every pad holding a sample as a WAV file in a folder you choose. In the pad menu only.</td></tr>
     <tr><td>Copy / Paste</td><td>Copies all settings and samples from one pad to another.</td></tr>
     <tr><td>Normalise</td><td>Sets the layer's gain so it peaks at -1 dB.</td></tr>
     <tr><td>Spread velocity layers</td><td>Shares the velocity range out evenly between the pad's loaded layers, Layer 1 softest. See <a href="#layers">section 12</a>.</td></tr>
@@ -350,20 +355,52 @@
 <p>Turn on <strong>Exit Loop On Release</strong> and letting go of the note leaves the loop and plays on to End, so a sustained sound loops while held and then its real tail sounds as it fades out: a string or pad that ends naturally, a held vocal note that finishes its decay. With it off, the loop keeps going during the release.</p>
 
 <h2 id="chop">10. Chopping a loop across pads</h2>
+<p>The chop settings are in the <strong>Global</strong> section of the pad settings.</p>
 <ol>
   <li>Load a loop onto any pad and select it.</li>
-  <li>Set the global <strong>Chop Count</strong> to 2, 4, 8, 16 or 32 slices. 32 fills both banks.</li>
-  <li>Set the global <strong>Chop Mode</strong>:
+  <li>To chop only part of the sample, set the pad's Start and End around that part (<kbd>T</kbd> and <kbd>O</kbd>). Chop cuts only what lies between them. With Start at the beginning and End at the end, it cuts the whole sample.</li>
+  <li>Set <strong>Chop Count</strong> to any number of slices from 2 to 32. 32 fills both banks.</li>
+  <li>Set <strong>Chop Mode</strong>:
     <ul>
       <li><strong>Equal</strong> cuts equal lengths, which suits a loop that is exactly in time.</li>
       <li><strong>Transients</strong> cuts at detected hits. Use it for drum breaks.</li>
       <li><strong>Transients (Spectral)</strong> also finds hits that change tone without getting louder, such as hi-hats under a kick.</li>
+      <li><strong>Beat grid</strong> cuts slices of one musical length, set by <strong>Chop Grid</strong> (1/16 note up to 2 bars), at the pad's <strong>Original BPM</strong>. Chop Count is not used: a 2-bar loop cut in 1/8 notes makes 16 slices. Set Original BPM first (see <a href="#time">section 14</a>).</li>
     </ul>
   </li>
+  <li>Set <strong>Chop Destination</strong>:
+    <ul>
+      <li><strong>Pads 1 onwards</strong> (default) fills pads 1, 2, 3 and so on.</li>
+      <li><strong>Selected pad onwards</strong> fills the chopped pad and the pads after it.</li>
+      <li><strong>Empty pads</strong> fills only pads that hold no sample, starting after the chopped pad, so nothing you have loaded is replaced.</li>
+    </ul>
+    If there are fewer pads than slices, Chop makes the slices that fit and says how many.</li>
   <li>Press the Chop button. Its label says what it will replace, for example "Chop Pad 1 into 16, replacing pads 1 to 16".</li>
-  <li>Each pad now plays one slice, in order. Use Snap to transients or Start and End to adjust any slice, and Undo if you don't like the result. The whole chop is one undo step.</li>
+  <li>Each pad now plays one slice, in order, and is named after the sample with its slice number, for example "amen slice 3". Use Snap to transients or Start and End to adjust any slice, and Undo if you don't like the result. The whole chop is one undo step, and Undo also brings back the samples and names the chop replaced.</li>
+  <li>Changed your mind about the count? Chop the same pad again straight away: as long as its Start and End are still the ones the chop gave it, it re-cuts the whole region, not just its own slice.</li>
   <li>Press Export slice MIDI to write a MIDI file that plays the slices in their original order. Insert it into REAPER to rebuild the loop, then rearrange the notes.</li>
 </ol>
+
+<h3 id="tapchop">Tap chop</h3>
+<p>Tap chop lets you place the slices by ear, while the sample plays. Press <kbd>H</kbd> (or Tap chop in the pad menu). The pad plays from Start to End once.</p>
+<ul>
+  <li><kbd>Space</kbd> marks a slice at the moment you press it. A tap usually lands a little after the hit you meant, so each mark moves back onto a hit detected up to 80 milliseconds earlier (or 30 milliseconds later). Slice 1 always starts at Start, so you don't need to tap the first hit. ASampler says how many slices you have.</li>
+  <li>When playback has finished, <kbd>Space</kbd> or <kbd>Home</kbd> plays it again; your marks stay.</li>
+  <li><kbd>Up</kbd> and <kbd>Down</kbd> step through the marks and play from each one.</li>
+  <li><kbd>Left</kbd> and <kbd>Right</kbd> move the chosen mark 10 milliseconds; with <kbd>Shift</kbd> 100, with <kbd>Ctrl</kbd> 1.</li>
+  <li><kbd>Backspace</kbd> or <kbd>Delete</kbd> removes the chosen mark (after a tap, the one you just made).</li>
+  <li><kbd>Enter</kbd> (or <kbd>H</kbd> again) chops at the marks, onto the pads Chop Destination chooses. <kbd>Escape</kbd> cancels and changes nothing.</li>
+</ul>
+
+<h3 id="levels">16 Levels</h3>
+<p>16 Levels, in the pad menu, copies the selected pad onto 16 pads (chosen by Chop Destination), each one step further along one setting. It's the quickest way to play an 808 or a vocal chop as notes on the pads:</p>
+<ul>
+  <li><strong>Pitch</strong>: a semitone higher on each pad, from the pad's own pitch up 15 semitones.</li>
+  <li><strong>Volume</strong>: from a sixteenth of the level up to the pad's own level.</li>
+  <li><strong>Filter</strong>: a low-pass filter opening from 200 Hz to 20 kHz.</li>
+  <li><strong>Decay</strong>: Sustain at zero and Decay from 30 milliseconds to 3 seconds.</li>
+</ul>
+<p>Every copy keeps the pad's samples and settings, but each pad keeps its own note, so they play from different keys. The pads are named after the step, for example "808 +7 st". It's one undo step.</p>
 
 <h2 id="pads">11. Pads, notes and keyboard mode</h2>
 <p>Note names in ASampler use the convention where <strong>middle C (MIDI 60) is C3</strong>, the default in REAPER and most drum machines. Pads 1 to 16 default to notes C1 to D#2 (MIDI 36 to 51), and pads 17 to 32 carry on from E2 to G3 (MIDI 52 to 67).</p>
@@ -418,7 +455,7 @@
 <p>Attack, Decay, Sustain and Release shape volume over each note. The defaults (instant attack, full sustain, 50 ms release) play the sample as it is.</p>
 <p><strong>Hold</strong> keeps the note at full level for a set time after the attack, before Decay starts. That is the shape of a gated 808 or a hit that should stay loud and then fall away: for example Hold 300 ms, Decay 400 ms, Sustain 0. If Attack and Decay are both 0 the note jumps straight to Sustain, and Hold does nothing. At 0 (the default) the envelope is exactly as before.</p>
 <h3>Filter</h3>
-<p><strong>Filter Mode</strong> is Low-pass, High-pass or Band-pass, set with Filter Cutoff and Filter Resonance. The filter has its own envelope:</p>
+<p><strong>Filter Mode</strong> is Low-pass, High-pass or Band-pass (12 dB per octave), or Ladder low-pass or Ladder high-pass (24 dB per octave), set with Filter Cutoff and Filter Resonance. The ladder modes are modelled on the transistor-ladder filters of classic synths: steeper and warmer, the usual choice for filtering a loop under a bassline. <strong>Filter Drive</strong> pushes the sound into the filter harder, up to 24 dB, for a thicker, rounder tone; it works on every filter mode and suits the ladder modes best. The filter has its own envelope:</p>
 <ul>
   <li><strong>Filter Env Amount</strong> sets how far each hit sweeps the cutoff, in octaves, up or down.</li>
   <li>Filter Env Attack, Hold, Decay, Sustain and Release shape the sweep. <strong>Filter Env Hold</strong> keeps the filter fully open (or closed, with a negative amount) for a while before it sweeps back.</li>
@@ -483,7 +520,7 @@
 
 <h2 id="time">14. Tempo sync, time stretch and formant</h2>
 <h3>Tempo sync</h3>
-<p>Turn on <strong>Tempo Sync</strong> and set <strong>Original BPM</strong> to the loop's tempo. Describe (<kbd>I</kbd>) estimates it. The pad now follows the project tempo. <strong>Stretch Mode</strong> chooses how:</p>
+<p>Turn on <strong>Tempo Sync</strong> and set <strong>Original BPM</strong> to the loop's tempo. Describe (<kbd>I</kbd>) estimates it, and the Tempo item in the pad menu can set it for you: either from the detected tempo, or from how many bars lie between Start and End (1, 2, 4, 8 or 16), which also turns Tempo Sync on. Both are one undo step. The pad now follows the project tempo. <strong>Stretch Mode</strong> chooses how:</p>
 <ul>
   <li><strong>Repitch</strong> (default) speeds the sample up or down like a turntable or an MPC, so pitch moves with tempo. It uses no extra CPU.</li>
   <li><strong>Stretch</strong> changes length but keeps the original pitch, so a 90 BPM riff fits an 80 BPM beat in the same key.</li>
@@ -588,6 +625,8 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
   <li><strong>Bounce</strong> (<kbd>B</kbd>) renders the selected pad to a new WAV file, with every setting applied: slice, envelope, filter, character, stretch and formant. It loads the result onto the next empty pad, so you can commit a sound and keep building on it, or resample. Bounces are saved in your ASampler bounces folder (<code>%APPDATA%\ASampler\bounces</code> on Windows) and stay available to the project.</li>
   <li><strong>Normalise</strong> sets the layer's gain so it peaks at -1 dB. It doesn't change the file and can be undone.</li>
   <li><strong>Export slice MIDI</strong> writes a <code>.mid</code> file with one note per pad slice, in order. You choose where to save it.</li>
+  <li><strong>Export all pads as WAV files</strong> (pad menu) renders every pad holding a sample, as Bounce does, into a folder you choose, one file per pad, named like "Pad 3 Kick 01.wav". Use it to take your slices into another sampler or another project.</li>
+  <li><strong>Edit between Start and End</strong> (pad menu) changes the sample itself, only between the pad's Start and End: <em>Reverse</em> it, <em>Silence</em> it, <em>Fade in</em> or <em>Fade out</em> across it, <em>Cut it out</em> of the sample, or <em>Crop</em> the sample to it. It acts on the layer Edit Layer chooses. Your original file is never changed: the result is saved as a new file in the ASampler edits folder (<code>%APPDATA%\ASampler\edits</code> on Windows) and put on the pad. After Cut or Crop, Start and End go back to the whole new sample. Undo puts the original back. Reversing just the last beat of a loop is a classic flip.</li>
 </ul>
 
 <h2 id="midilearn">19. MIDI learn and controllers</h2>
@@ -628,8 +667,8 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
 </ol>
 <h3>Fitting a sample loop to your tempo</h3>
 <ol>
-  <li>Load the loop, press <kbd>I</kbd>, and note the tempo.</li>
-  <li>Turn on Tempo Sync and set Original BPM to that tempo.</li>
+  <li>Load the loop. In the pad menu, Tempo, choose "Set Original BPM from the sample's detected tempo". Or, if you know how long the loop is, choose for example "Start to End is 4 bars": that sets Original BPM from the length and turns on Tempo Sync in one step.</li>
+  <li>If you set Original BPM from the detected tempo, turn on Tempo Sync.</li>
   <li>For the MPC sound, leave Stretch Mode on Repitch. To keep the key, choose Stretch.</li>
   <li>Chop it across pads if you want to rearrange it (<a href="#chop">section 10</a>).</li>
 </ol>
@@ -652,8 +691,10 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
   <thead><tr><th scope="col">Parameter</th><th scope="col">Range</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
   <tbody>
     <tr><td>Master Gain</td><td>-60 to +12 dB</td><td>0 dB</td><td>Overall output level.</td></tr>
-    <tr><td>Chop Count</td><td>2, 4, 8, 16, 32</td><td>16</td><td>Number of slices, and pads filled, by Chop.</td></tr>
-    <tr><td>Chop Mode</td><td>Equal, Transients, Transients (Spectral)</td><td>Equal</td><td>Where Chop cuts.</td></tr>
+    <tr><td>Chop Count</td><td>2 to 32 slices</td><td>16 slices</td><td>Number of slices, and pads filled, by Chop.</td></tr>
+    <tr><td>Chop Mode</td><td>Equal, Transients, Transients (Spectral), Beat grid</td><td>Equal</td><td>Where Chop cuts.</td></tr>
+    <tr><td>Chop Grid</td><td>1/16 note, 1/8 note, 1/4 note (beat), 1/2 note, 1 bar, 2 bars</td><td>1/16 note</td><td>Slice length in Beat grid mode, at the pad's Original BPM.</td></tr>
+    <tr><td>Chop Destination</td><td>Pads 1 onwards, Selected pad onwards, Empty pads</td><td>Pads 1 onwards</td><td>Which pads Chop, Tap chop and 16 Levels fill.</td></tr>
     <tr><td>Edit Layer</td><td>Layer 1 to 8</td><td>Layer 1</td><td>Layer that Load, Reset and Normalise act on.</td></tr>
     <tr><td>MIDI Learn</td><td>Off, Armed</td><td>Off</td><td>Binds the next controller you move to the last touched parameter.</td></tr>
     <tr><td>Pitch Bend Range</td><td>1 to 24 st</td><td>2 st</td><td>How far the pitch wheel bends.</td></tr>
@@ -735,7 +776,8 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
   <caption>Filter section</caption>
   <thead><tr><th scope="col">Parameter</th><th scope="col">Range</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
   <tbody>
-    <tr><td>Filter Mode</td><td>Off, Low-pass, High-pass, Band-pass</td><td>Off</td><td>Filter type.</td></tr>
+    <tr><td>Filter Mode</td><td>Off, Low-pass, High-pass, Band-pass, Ladder low-pass 24 dB, Ladder high-pass 24 dB</td><td>Off</td><td>Filter type.</td></tr>
+    <tr><td>Filter Drive</td><td>0 to 100%</td><td>0%</td><td>How hard the sound is driven into the filter, up to 24 dB.</td></tr>
     <tr><td>Filter Cutoff</td><td>20 Hz to 20 kHz</td><td>20 kHz</td><td>Filter frequency.</td></tr>
     <tr><td>Filter Resonance</td><td>Q 0.10 to Q 10.00</td><td>Q 0.71</td><td>Emphasis at the cutoff. 0.71 is flat.</td></tr>
     <tr><td>Filter Env Amount</td><td>-8 to +8 oct</td><td>0 oct</td><td>How far each note sweeps the cutoff.</td></tr>
@@ -868,6 +910,7 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
     <tr><td><kbd>I</kbd></td><td>Describe the sample</td></tr>
     <tr><td><kbd>B</kbd></td><td>Bounce the pad to the next empty pad</td></tr>
     <tr><td><kbd>U</kbd></td><td>Tune the pad to the sample's detected pitch</td></tr>
+    <tr><td><kbd>H</kbd></td><td>Tap chop: play the pad and mark slices with Space, Enter chops</td></tr>
     <tr><td><kbd>F2</kbd></td><td>Rename the pad</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Save a kit / open a kit</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td>Load audio files copied in Explorer onto the pad</td></tr>

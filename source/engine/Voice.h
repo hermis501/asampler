@@ -5,6 +5,7 @@
 
 #include "FilterMode.h"
 #include "HoldEnvelope.h"
+#include "LadderFilter.h"
 #include "Lfo.h"
 #include "LoopMode.h"
 #include "Saturation.h"
@@ -27,6 +28,7 @@ namespace asampler
         FilterMode filterMode = FilterMode::Off;
         float filterCutoffHz  = 20000.0f;
         float filterResonance = 0.707f;   // ~no resonance peak; 1/sqrt(2)
+        float filterDrive     = 0.0f;     // 0..1, tanh drive into the filter (0 = clean)
         LoopMode loopMode      = LoopMode::Off;
         float    loopStartNorm = 0.0f;    // 0..1 of source length
         float    loopEndNorm   = 1.0f;    // must be > loopStartNorm after clamp
@@ -147,6 +149,7 @@ namespace asampler
         float lfo2RateHz      = 1.0f;
         float lfo2Depth       = 0.0f;
         float modWheelAmount  = 0.0f;
+        float filterDrive     = 0.0f;
     };
 
     // One playing voice. Holds a shared_ptr to its source Sample so that the
@@ -283,6 +286,13 @@ namespace asampler
         float monoLpStateR    = 0.0f;
 
         juce::dsp::StateVariableTPTFilter<float> filter;
+        LadderFilter ladder;               // used instead of `filter` in the ladder modes
+        bool  ladderActive  = false;
+        float filterDrive   = 0.0f;        // 0..1
+        float driveLin      = 1.0f;        // input gain into tanh (SVF modes)
+        float driveMakeup   = 1.0f;
+        void  setFilterDrive (float amount) noexcept;
+        void  setFilterCutoffHz (float hz) noexcept;
         FilterMode filterMode = FilterMode::Off;
         LoopMode   loopMode   = LoopMode::Off;
         bool       exitLoopOnRelease = false;

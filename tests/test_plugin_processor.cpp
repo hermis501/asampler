@@ -298,8 +298,9 @@ TEST_CASE ("AudioParameterChoice label ordering is frozen",
         }
     };
 
-    check (param_ids::chopCount, { "2", "4", "8", "16", "32" });
-    check (param_ids::chopMode,  { "Equal", "Transients", "Transients (Spectral)" });
+    check (param_ids::chopMode,  { "Equal", "Transients", "Transients (Spectral)", "Beat grid" });
+    check (param_ids::chopDestination, { "Pads 1 onwards", "Selected pad onwards", "Empty pads" });
+    check (param_ids::chopGrid,  { "1/16 note", "1/8 note", "1/4 note (beat)", "1/2 note", "1 bar", "2 bars" });
     check (param_ids::editLayer, { "Layer 1", "Layer 2", "Layer 3", "Layer 4",
                                    "Layer 5", "Layer 6", "Layer 7", "Layer 8" });
 
@@ -309,7 +310,8 @@ TEST_CASE ("AudioParameterChoice label ordering is frozen",
     check (param_ids::padVelocityCurve (1),
            { "Fixed", "Soft", "Linear", "Hard" });
     check (param_ids::padFilterMode (1),
-           { "Off", "Low-pass", "High-pass", "Band-pass" });
+           { "Off", "Low-pass", "High-pass", "Band-pass",
+             "Ladder low-pass 24 dB", "Ladder high-pass 24 dB" });
     check (param_ids::padLoopMode (1),
            { "Off", "Forward", "Ping-Pong" });
     // "Key Zones" appended (index 3) — existing indices unchanged, so saved
@@ -720,10 +722,9 @@ TEST_CASE ("chopAcrossPads convenience overload reads the Chop Count parameter",
     ASamplerProcessor proc;
     REQUIRE (proc.loadSampleForPad (0, wav) == ASamplerProcessor::LoadResult::Success);
 
-    // Choice index 1 → "4" slices (see kChopCountLabels).
     auto* p = proc.getState().getParameter (param_ids::chopCount);
     REQUIRE (p != nullptr);
-    p->setValueNotifyingHost (p->convertTo0to1 (1.0f));
+    p->setValueNotifyingHost (p->convertTo0to1 (4.0f));
     REQUIRE (proc.getCurrentChopCount() == 4);
 
     REQUIRE (proc.chopAcrossPads (0) == ASamplerProcessor::ChopResult::Success);
@@ -820,7 +821,7 @@ TEST_CASE ("Chop Mode parameter resolves Transients via the convenience overload
     // And the chop count to 4.
     auto* cp = proc.getState().getParameter (param_ids::chopCount);
     REQUIRE (cp != nullptr);
-    cp->setValueNotifyingHost (cp->convertTo0to1 (1.0f));   // index 1 → "4"
+    cp->setValueNotifyingHost (cp->convertTo0to1 (4.0f));
 
     REQUIRE (proc.chopAcrossPads (0) == ASamplerProcessor::ChopResult::Success);
 

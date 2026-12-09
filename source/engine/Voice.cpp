@@ -192,6 +192,7 @@ namespace asampler
         juce::dsp::ProcessSpec spec { sr, /*maxBlockSize*/ 1, /*numChannels*/ 2 };
         filter.prepare (spec);
         filter.reset();
+        ladder.prepare (sr);
     }
 
     void Voice::start (std::shared_ptr<const Sample> src,
@@ -361,11 +362,21 @@ namespace asampler
                 case FilterMode::LowPass:  filter.setType (SVF::Type::lowpass);  break;
                 case FilterMode::HighPass: filter.setType (SVF::Type::highpass); break;
                 case FilterMode::BandPass: filter.setType (SVF::Type::bandpass); break;
+                case FilterMode::LadderLowPass:  ladder.setType (LadderFilter::Type::LowPass);  break;
+                case FilterMode::LadderHighPass: ladder.setType (LadderFilter::Type::HighPass); break;
                 case FilterMode::Off:                                             break;
             }
+            ladderActive = isLadderMode (filterMode);
+            setFilterDrive (cfg.filterDrive);
             updateFilterCutoff();
             filter.setResonance (currentResonance);
+            ladder.setResonanceFromQ (currentResonance);
             filter.reset();
+            ladder.reset();
+        }
+        else
+        {
+            ladderActive = false;
         }
 
         // Pitch envelope. Starts at 2^(amount/12) and lerps in ratio-space back
@@ -490,8 +501,13 @@ namespace asampler
         {
             currentResonance = res;
             if (filterMode != FilterMode::Off)
+            {
                 filter.setResonance (res);
+                ladder.setResonanceFromQ (res);
+            }
         }
+        if (live.filterDrive != filterDrive && filterMode != FilterMode::Off)
+            setFilterDrive (live.filterDrive);
 
         // Saturation amount and LFO rate/depth are continuous and cheap; a step
         // change in them is not audible as a click, so no ramp is needed.
@@ -549,7 +565,22 @@ namespace asampler
         const float nyquist = static_cast<float> (hostRate * 0.5);
         const float target  = baseCutoffHz;
         lastCutoffSet = target;   // keep the render loop's change detector in sync
-        filter.setCutoffFrequency (juce::jlimit (20.0f, nyquist - 1.0f, target));
+        setFilterCutoffHz (juce::jlimit (20.0f, nyquist - 1.0f, target));
+    }
+
+    void Voice::setFilterCutoffHz (float hz) noexcept
+    {
+        // Only the filter in use pays for new coefficients.
+        if (ladderActive) ladder.setCutoff (hz);
+        else              filter.setCutoffFrequency (hz);
+    }
+
+    void Voice::setFilterDrive (float amount) noexcept
+    {
+        filterDrive = juce::jlimit (0.0f, 1.0f, amount);
+        driveLin    = std::pow (10.0f, filterDrive * 24.0f / 20.0f);
+        driveMakeup = 1.0f / std::sqrt (driveLin);
+        ladder.setDrive (filterDrive);
     }
 
     void Voice::stop() noexcept
@@ -842,7 +873,7 @@ namespace asampler
                     const float nyquist = static_cast<float> (hostRate * 0.5);
                     const float swept   = baseCutoffHz * envMult
                                           * std::pow (2.0f, modCutoffOct);
-                    filter.setCutoffFrequency (juce::jlimit (20.0f, nyquist - 1.0f, swept));
+                    setFilterCutoffHz (juce::jlimit (20.0f, nyquist - 1.0f, swept));
                 }
                 else
                 {
@@ -854,11 +885,26 @@ namespace asampler
                     {
                         lastCutoffSet = target;
                         const float nyquist = static_cast<float> (hostRate * 0.5);
-                        filter.setCutoffFrequency (juce::jlimit (20.0f, nyquist - 1.0f, target));
+                        setFilterCutoffHz (juce::jlimit (20.0f, nyquist - 1.0f, target));
                     }
                 }
-                sL = filter.processSample (0, sL);
-                sR = filter.processSample (1, sR);
+                if (ladderActive)
+                {
+                    sL = ladder.processSample (0, sL);
+                    sR = ladder.processSample (1, sR);
+                }
+                else
+                {
+                    // Drive into the state-variable filter; skipped at 0 so
+                    // the clean path is exactly what it always was.
+                    if (filterDrive > 0.0f)
+                    {
+                        sL = std::tanh (sL * driveLin) * driveMakeup;
+                        sR = std::tanh (sR * driveLin) * driveMakeup;
+                    }
+                    sL = filter.processSample (0, sL);
+                    sR = filter.processSample (1, sR);
+                }
             }
 
             // Character chain: saturation -> sample-rate reduction -> bit depth.

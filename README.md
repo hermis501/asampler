@@ -16,7 +16,8 @@ own voice and speed.
 - 32 pads in two banks of 16. Each pad holds up to 8 samples as layers
   (velocity, round robin, random, or key zones for a proper multisampled
   instrument), and layers can also fire on note release.
-- Per pad: volume, pan, tuning, envelope with hold, filter with its own envelope,
+- Per pad: volume, pan, tuning, envelope with hold, filter (including a 24 dB
+  ladder filter with drive) with its own envelope,
   saturation and bit/sample-rate crush, two LFOs, mod wheel, glide, pitch
   envelope for 808s, stereo width, choke groups and note repeat with swing.
 - Pads are either fixed to one note (drums) or spread across the keyboard
@@ -24,8 +25,15 @@ own voice and speed.
 - Tempo sync by repitching like an MPC, or by real time-stretching. Formant
   shift, and Formant Correct so a vocal or bass doesn't chipmunk as you play
   it up the keyboard.
-- Auto-chop a loop across pads, evenly or on transients. Snap to transients
-  or zero crossings, fades, loop crossfades.
+- Chop a loop, or just the part between Start and End, into any number of
+  slices: evenly, on transients, or on a beat grid at the loop's tempo, onto
+  pads 1 onwards, the selected pad onwards or only empty pads. Or tap chop:
+  press Space at each hit while it plays. 16 Levels spreads one sound over 16
+  pads in steps of pitch, volume, filter or decay. Snap to transients or zero
+  crossings, fades, loop crossfades.
+- Reverse, silence, fade, cut out or crop the part of a sample between Start
+  and End, saved as a new file so the original stays untouched.
+- Set a loop's tempo from the detected BPM, or from "this is 4 bars".
 - Set Start and End by ear: T and O, then the arrow keys. Each step plays a
   short snippet around the point.
 - Browse a folder with N and P, or try the next sample in the beat with
@@ -34,7 +42,8 @@ own voice and speed.
   key, the things you'd otherwise read off a waveform. Tune (U) sets a pad's
   pitch so the sample plays in tune.
 - Bounce a pad to a new sample, normalise, copy and paste pads, export slices
-  as a MIDI file, save kits with or without their samples.
+  as a MIDI file or every pad as WAV files, save kits with or without their
+  samples.
 - Undo and redo for settings and actions, including a chop across 32 pads.
 - A Starter Drums kit with eight sounds ASampler makes itself, so there is
   something to play before you have samples of your own.

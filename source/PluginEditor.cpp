@@ -358,6 +358,19 @@ namespace asampler
         addButton (tuneButton,           [this] { tuneSelected(); },
                    "Detect the sample's pitch and set the pad's Pitch so it plays in tune: on the nearest "
                    "note, or on its root key in Keyboard mode. Undo restores it.");
+        addButton (tapChopButton,        [this] { tapChop(); },
+                   "Play the pad from Start to End and press Space at each hit to place slice points, then "
+                   "Enter to chop there. Up and Down review the marks, Left and Right move one, Backspace removes it.");
+        addButton (tempoButton,          [this] { showTempoMenu(); },
+                   "Set the pad's Original BPM from the tempo found in the sample, or from how many bars "
+                   "Start to End holds, so it follows the project tempo.");
+        addButton (sectionButton,        [this] { showSectionMenu(); },
+                   "Reverse, silence, fade, cut out or crop the part of the sample between Start and End. "
+                   "The result is saved as a new file; Undo restores the original.");
+        addButton (levelsButton,         [this] { showLevelsMenu(); },
+                   "Copy the pad onto 16 pads, each a step higher in pitch, louder, brighter or longer.");
+        addButton (exportAllButton,      [this] { exportAllPads(); },
+                   "Render every pad holding a sample to a folder as WAV files.");
         addButton (moreButton,           [this] { showPadMenu (selectedPad()); },
                    "Every action for the selected pad, in a menu. Shift F10, the Applications key or a "
                    "right-click on a pad open it too.");
@@ -387,7 +400,9 @@ namespace asampler
         for (auto* b : { tryPrevButton.get(), tryNextButton.get(), keepTryButton.get(), trimButton.get(),
                          renameButton.get(), noteLearnButton.get(), applyButton.get(), resetButton.get(),
                          normaliseButton.get(), spreadButton.get(), snapButton.get(), grabButton.get(),
-                         renderStretchButton.get(), renderFormantsButton.get(), tuneButton.get() })
+                         renderStretchButton.get(), renderFormantsButton.get(), tuneButton.get(),
+                         tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
+                         exportAllButton.get() })
             b->setVisible (false);
 
         setupLabel (statusLabel, "Ready. Press F1 for keyboard help.", 14.0f, false);
@@ -446,7 +461,9 @@ namespace asampler
                              tryPrevButton.get(), tryNextButton.get(), keepTryButton.get(), trimButton.get(),
                              renameButton.get(), noteLearnButton.get(), applyButton.get(), resetButton.get(),
                              normaliseButton.get(), spreadButton.get(), snapButton.get(), grabButton.get(),
-                             renderStretchButton.get(), renderFormantsButton.get(), tuneButton.get() })
+                             renderStretchButton.get(), renderFormantsButton.get(), tuneButton.get(),
+                             tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
+                             exportAllButton.get() })
                 next (*b);
             next (kitLabel);
             for (auto* b : { undoButton.get(), redoButton.get(), saveKitButton.get(), loadKitButton.get(),
@@ -809,6 +826,7 @@ namespace asampler
                 case 'i': describeSelected();       return true;
                 case 'b': bounceSelected();         return true;
                 case 'u': tuneSelected();           return true;
+                case 'h': tapChop();                return true;
                 case 't': editSlicePoint (false);   return true;
                 case 'o': editSlicePoint (true);    return true;
                 case 'k': processor.armNoteLearn (selectedPad(), ASamplerProcessor::NoteLearnTarget::Note);
@@ -907,6 +925,42 @@ namespace asampler
             return true;
         }
 
+        if (mode == Mode::TapChop)
+        {
+            if (! processor.isTapChopping())
+            {
+                leaveMode();
+                return false;
+            }
+
+            const auto mods = key.getModifiers();
+            const int  kc   = key.getKeyCode();
+            if (key == juce::KeyPress::returnKey)
+            {
+                processor.finishTapChop();   // announces; stays tapping when there are no marks
+                if (! processor.isTapChopping())
+                    leaveMode();
+                return true;
+            }
+            if (key == juce::KeyPress::escapeKey)  { processor.cancelTapChop(); leaveMode(); return true; }
+            if (key == juce::KeyPress::spaceKey)   { processor.tapChopMark(); return true; }
+            if (kc == juce::KeyPress::homeKey)     { processor.tapChopPlayFromStart(); return true; }
+            if (kc == juce::KeyPress::upKey)       { processor.tapChopSelect (-1); return true; }
+            if (kc == juce::KeyPress::downKey)     { processor.tapChopSelect (+1); return true; }
+            if (kc == juce::KeyPress::leftKey || kc == juce::KeyPress::rightKey)
+            {
+                const double ms = mods.isCommandDown() ? 1.0 : (mods.isShiftDown() ? 100.0 : 10.0);
+                processor.tapChopNudge ((kc == juce::KeyPress::rightKey ? ms : -ms) * 0.001);
+                return true;
+            }
+            if (kc == juce::KeyPress::backspaceKey || kc == juce::KeyPress::deleteKey)
+            {
+                processor.tapChopRemove();
+                return true;
+            }
+            return false;
+        }
+
         if (mode == Mode::TrySample)
         {
             if (key == juce::KeyPress::returnKey)  { keepTriedSample(); return true; }
@@ -992,6 +1046,8 @@ namespace asampler
 
         if (mode == Mode::TrySample)
             processor.cancelPreview (modePad);
+        if (mode == Mode::TapChop)
+            processor.cancelTapChop();
 
         mode       = wanted;
         modePad    = selectedPad();
@@ -1011,6 +1067,11 @@ namespace asampler
         if (mode == Mode::EditStart || mode == Mode::EditEnd)
         {
             processor.stopPreview();
+            mode = Mode::Normal;
+        }
+        if (mode == Mode::TapChop)
+        {
+            processor.cancelTapChop();
             mode = Mode::Normal;
         }
 
@@ -1253,6 +1314,112 @@ namespace asampler
     void ASamplerEditor::describeSelected()        { processor.describePad (selectedPad()); }
     void ASamplerEditor::resetSelected()           { processor.resetPadToDefault (selectedPad()); }
     void ASamplerEditor::chopSelected()            { processor.chopAcrossPads (selectedPad()); }
+
+    void ASamplerEditor::tapChop()
+    {
+        if (mode == Mode::TapChop)
+        {
+            // H again (or the button) chops, like Enter.
+            handleModeKey (juce::KeyPress (juce::KeyPress::returnKey));
+            return;
+        }
+        if (mode == Mode::TrySample)
+            processor.cancelPreview (modePad);
+        if (mode == Mode::EditStart || mode == Mode::EditEnd)
+            processor.stopPreview();
+        mode = Mode::Normal;
+
+        if (processor.startTapChop (selectedPad()))
+        {
+            mode    = Mode::TapChop;
+            modePad = selectedPad();
+        }
+        refreshLabels();
+    }
+
+    void ASamplerEditor::showTempoMenu()
+    {
+        const int pad = selectedPad();
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Tempo of Pad " + juce::String (pad + 1));
+        menu.addItem (1, "Set Original BPM from the sample's detected tempo");
+        for (int bars : { 1, 2, 4, 8, 16 })
+            menu.addItem (100 + bars, "Start to End is " + juce::String (bars) + (bars == 1 ? " bar" : " bars")
+                                          + ": fit it to the project tempo");
+
+        juce::Component::SafePointer<ASamplerEditor> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuTarget (tempoButton.get())),
+            [safe, pad] (int result)
+            {
+                if (safe == nullptr || result <= 0) return;
+                if (result == 1) safe->processor.setOriginalBpmFromSample (pad);
+                else             safe->processor.fitPadToBars (pad, result - 100);
+            });
+    }
+
+    void ASamplerEditor::showSectionMenu()
+    {
+        using Op = ASamplerProcessor::SectionEdit;
+        const int pad = selectedPad();
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Pad " + juce::String (pad + 1) + " between Start and End");
+        menu.addItem (1 + (int) Op::Reverse, "Reverse it");
+        menu.addItem (1 + (int) Op::Silence, "Silence it");
+        menu.addItem (1 + (int) Op::FadeIn,  "Fade it in");
+        menu.addItem (1 + (int) Op::FadeOut, "Fade it out");
+        menu.addItem (1 + (int) Op::Cut,     "Cut it out of the sample");
+        menu.addItem (1 + (int) Op::Crop,    "Crop the sample to it");
+
+        juce::Component::SafePointer<ASamplerEditor> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuTarget (sectionButton.get())),
+            [safe, pad] (int result)
+            {
+                if (safe == nullptr || result <= 0) return;
+                safe->processor.editSampleSection (pad, static_cast<Op> (result - 1));
+            });
+    }
+
+    void ASamplerEditor::showLevelsMenu()
+    {
+        using T = ASamplerProcessor::LevelsType;
+        const int pad = selectedPad();
+        const auto dest = processor.getChopDestinationPads (pad, 16);
+
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("16 Levels from Pad " + juce::String (pad + 1) + ", replacing "
+                               + ASamplerProcessor::describePadList (dest));
+        menu.addItem (1 + (int) T::Pitch,  "Pitch: a semitone higher on each pad", ! dest.empty());
+        menu.addItem (1 + (int) T::Volume, "Volume: louder on each pad", ! dest.empty());
+        menu.addItem (1 + (int) T::Filter, "Filter: brighter on each pad", ! dest.empty());
+        menu.addItem (1 + (int) T::Decay,  "Decay: longer on each pad", ! dest.empty());
+
+        juce::Component::SafePointer<ASamplerEditor> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuTarget (levelsButton.get())),
+            [safe, pad] (int result)
+            {
+                if (safe == nullptr || result <= 0) return;
+                safe->processor.sixteenLevels (pad, static_cast<T> (result - 1));
+            });
+    }
+
+    void ASamplerEditor::exportAllPads()
+    {
+        fileChooser = std::make_unique<juce::FileChooser> (
+            "Choose a folder for the pads' WAV files",
+            juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+
+        juce::Component::SafePointer<ASamplerEditor> safe (this);
+        fileChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                      | juce::FileBrowserComponent::canSelectDirectories,
+            [safe] (const juce::FileChooser& fc)
+            {
+                if (safe == nullptr) return;
+                const auto folder = fc.getResult();
+                if (folder == juce::File())
+                    return;   // cancelled
+                safe->processor.exportAllPads (folder);
+            });
+    }
     void ASamplerEditor::copySelected()            { processor.copyPad (selectedPad()); }
     void ASamplerEditor::pasteSelected()           { processor.pastePad (selectedPad(), true); }
     void ASamplerEditor::snapSelected()            { processor.snapPadWindowToTransients (selectedPad()); }
@@ -1433,6 +1600,10 @@ namespace asampler
                "K learns the pad's note from the next MIDI note. F2 renames the pad. "
                "I describes the sample. B bounces the pad to the next empty pad. "
                "U tunes the pad to the sample's detected pitch. "
+               "H starts a tap chop: the pad plays from Start to End, Space marks each hit, Enter chops at "
+               "the marks, Escape cancels; Up and Down review the marks, Left and Right move one, Backspace "
+               "removes it. Chop slices only the part between Start and End; Chop Count, Chop Mode, "
+               "Chop Grid and Chop Destination are in the Global settings. "
                + kCmd + " S saves a kit, " + kCmd + " O opens one. "
                + kCmd + " Z undoes, " + kCmd + " Y redoes. "
                "In REAPER, " + kCmd + " R toggles record and " + kCmd + " G grabs the selected items onto the pad and the pads after it. "
@@ -1535,7 +1706,6 @@ namespace asampler
 
         const bool trying = processor.isPreviewing (sel);
 
-        const int chopCount = processor.getCurrentChopCount();
         setButtonLabel (*loadButton,     "Load sample into " + padN + layerSuffix + " (L)");
         setButtonLabel (*prevButton,     "Previous sample (P)");
         setButtonLabel (*nextButton,     "Next sample (N)");
@@ -1556,8 +1726,14 @@ namespace asampler
         setButtonLabel (*applyButton,    "Apply " + padN + " settings to other pads...");
         setButtonLabel (*resetButton,    "Reset " + padN + layerSuffix);
         // Say what chop will overwrite, not just what it does.
-        setButtonLabel (*chopButton,     "Chop " + padN + " into " + juce::String (chopCount)
-                                         + ", replacing pads 1 to " + juce::String (chopCount));
+        setButtonLabel (*chopButton,     processor.describeChop (sel));
+        setButtonLabel (*tapChopButton,  mode == Mode::TapChop
+                                           ? "Chop Pad " + juce::String (modePad + 1) + " at the marks (Enter)"
+                                           : "Tap chop " + padN + " (H)");
+        setButtonLabel (*tempoButton,    "Tempo of " + padN + "...");
+        setButtonLabel (*sectionButton,  "Edit " + padN + layerSuffix + " between Start and End...");
+        setButtonLabel (*levelsButton,   "16 Levels from " + padN + "...");
+        setButtonLabel (*exportAllButton, "Export all pads as WAV files...");
         setButtonLabel (*copyButton,     "Copy " + padN);
         setButtonLabel (*pasteButton,    "Paste onto " + padN);
         setButtonLabel (*normaliseButton, "Normalise " + padN + (layer > 0 ? layerSuffix : ", layer 1"));
@@ -1739,14 +1915,16 @@ namespace asampler
             chopButton.get(), bounceButton.get(), renderStretchButton.get(), renderFormantsButton.get(),
             grabButton.get(),
             // appended, so the ids above stay put; shown in Play and edit
-            tuneButton.get() };
+            tuneButton.get(),
+            tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
+            exportAllButton.get() };
 
         juce::PopupMenu sample, edit, pads, render;
         for (int i = 0; i < (int) buttons.size(); ++i)
         {
             auto* b = buttons[(std::size_t) i];
             const int id = i + 1;
-            if (b == tuneButton.get()) add (edit, b, id);
+            if (b == tuneButton.get() || b == tempoButton.get() || b == sectionButton.get()) add (edit, b, id);
             else if (i <= 6)  add (sample, b, id, b != keepTryButton.get() || processor.isPreviewing (padIndex));
             else if (i <= 14) add (edit, b, id);
             else if (i <= 19) add (pads, b, id);
@@ -1798,7 +1976,9 @@ namespace asampler
             chopButton.get(), bounceButton.get(), renderStretchButton.get(), renderFormantsButton.get(),
             grabButton.get(),
             // appended, so the ids above stay put; shown in Play and edit
-            tuneButton.get() };
+            tuneButton.get(),
+            tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
+            exportAllButton.get() };
 
         if (juce::isPositiveAndBelow (itemId - 1, (int) buttons.size()))
             if (auto* b = buttons[(std::size_t) (itemId - 1)]; b != nullptr && b->onClick)

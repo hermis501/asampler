@@ -50,6 +50,9 @@ namespace asampler
                 case FilterMode::LowPass:  mag = 1.0 / denom; break;
                 case FilterMode::HighPass: mag = (w * w) / denom; break;
                 case FilterMode::BandPass: mag = (w / qq) / denom; break;
+                // Four poles: about twice the slope of the two-pole modes.
+                case FilterMode::LadderLowPass:  mag = 1.0 / (1.0 + w * w * w * w); break;
+                case FilterMode::LadderHighPass: mag = (w * w * w * w) / (1.0 + w * w * w * w); break;
                 case FilterMode::Off:      mag = 1.0; break;
             }
             return (float) juce::Decibels::gainToDecibels (mag, -60.0);

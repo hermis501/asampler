@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- **Chop only part of a sample.** Chop now cuts what lies between the pad's
+  Start and End, so you can chop one bar out of a long sample. With Start and
+  End at the ends, it cuts the whole sample as before. Chopping a just-chopped
+  pad again re-cuts the same region, so changing your mind from 16 slices to 8
+  works without Undo.
+- **Choose where the slices go.** A new **Chop Destination** setting puts
+  them on pads 1 onwards (as before), on the selected pad and the pads after
+  it, or only on empty pads, so nothing you have loaded is replaced. The Chop
+  button's label names the pads it will replace.
+- **Any number of slices.** Chop Count now takes any number from 2 to 32.
+  Projects and kits saved with the old 2/4/8/16/32 setting keep their count.
+- **Chop by beat.** A new **Beat grid** Chop Mode cuts slices of a musical
+  length (**Chop Grid**: 1/16 note up to 2 bars) at the pad's Original BPM.
+- **Tap chop (H):** the pad plays and you press Space at each hit. Marks
+  snap back onto the hit you meant. Up and Down review the marks, Left and
+  Right move one, Backspace removes one, Enter chops.
+- Chopped pads are named after the sample and their slice number, and Undo
+  now brings back the samples and names a chop replaced, not only the
+  settings.
+- **Tempo from the sample:** the pad menu's Tempo item sets Original BPM from
+  the detected tempo, or from "Start to End is 4 bars" (1 to 16), which also
+  turns on Tempo Sync so the loop follows the project.
+- **16 Levels:** copy a pad onto 16 pads, each a semitone higher, louder,
+  brighter or with a longer decay. Each pad keeps its own note.
+- **Edit between Start and End:** reverse, silence, fade in, fade out, cut out
+  or crop that part of the sample. The result is saved as a new file, so the
+  original is never changed, and Undo puts the original back.
+- **Export all pads as WAV files** into a folder, one file per pad.
+- **Ladder filter:** two new Filter Modes, Ladder low-pass and Ladder
+  high-pass, at 24 dB per octave, and a new per-pad **Filter Drive** that
+  works on every filter mode.
+- As before, the Mac version is built automatically but hasn't been tried on
+  a real Mac.
+
 ## 1.2.1
 
 - **Every setting is now in the plugin window.** A new **Global** section,

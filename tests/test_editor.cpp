@@ -674,3 +674,68 @@ TEST_CASE ("MIDI learn from the pad menu binds the setting last used", "[editor]
     proc.processBlock (buf, midi);
     REQUIRE (param->getValue() == Catch::Approx (0.0f));
 }
+
+TEST_CASE ("The new chop, tempo, levels and edit actions are in the pad menu, and H tap chops",
+           "[editor][chop][tapchop]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    ASamplerProcessor proc;
+    proc.prepareToPlay (44100.0, 512);
+    ASamplerEditor editor (proc);
+
+    // A two-second sample with a hit every half second.
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("asampler_editor_tap.wav");
+    {
+        juce::AudioBuffer<float> b (1, 88200);
+        b.clear();
+        for (int hit = 0; hit < 4; ++hit)
+            for (int i = 0; i < 1500; ++i)
+                b.setSample (0, hit * 22050 + i, 0.8f * std::exp (-(float) i / 300.0f) * ((i % 7) < 3 ? 1.0f : -1.0f));
+        file.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::FileOutputStream> os (file.createOutputStream());
+        REQUIRE (os != nullptr);
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), 44100.0, 1, 24, {}, 0));
+        REQUIRE (w != nullptr);
+        os.release();
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    REQUIRE (proc.loadSampleForPad (0, file) == ASamplerProcessor::LoadResult::Success);
+
+    auto menuTexts = [&]
+    {
+        juce::StringArray texts;
+        auto menu = editor.buildPadMenu (0);
+        for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+            texts.add (it.getItem().text);
+        return texts;
+    };
+    const auto texts = menuTexts();
+    CHECK (texts.contains ("Chop Pad 1 into 16, replacing pads 1 to 16"));
+    CHECK (texts.contains ("Tap chop Pad 1 (H)"));
+    CHECK (texts.contains ("Tempo of Pad 1..."));
+    CHECK (texts.contains ("Edit Pad 1 between Start and End..."));
+    CHECK (texts.contains ("16 Levels from Pad 1..."));
+    CHECK (texts.contains ("Export all pads as WAV files..."));
+
+    // H starts a tap chop; Enter with no marks keeps it going; Escape ends it.
+    REQUIRE (editor.keyPressed (juce::KeyPress ('h', {}, 'h')));
+    CHECK (editor.getMode() == ASamplerEditor::Mode::TapChop);
+    CHECK (proc.isTapChopping());
+    CHECK (menuTexts().contains ("Chop Pad 1 at the marks (Enter)"));
+    REQUIRE (editor.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    CHECK (editor.getMode() == ASamplerEditor::Mode::TapChop);
+    REQUIRE (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    CHECK (editor.getMode() == ASamplerEditor::Mode::Normal);
+    CHECK_FALSE (proc.isTapChopping());
+
+    // With marks, Enter chops and the mode ends.
+    REQUIRE (editor.keyPressed (juce::KeyPress ('h', {}, 'h')));
+    proc.tapChopMarkAt (0.52);
+    proc.tapChopMarkAt (1.01);
+    REQUIRE (editor.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    CHECK (editor.getMode() == ASamplerEditor::Mode::Normal);
+    CHECK (proc.getPadSampleDisplayName (2) == file.getFileName());
+    CHECK (proc.getPadSampleDisplayName (3) == "default");
+    proc.releaseResources();
+}

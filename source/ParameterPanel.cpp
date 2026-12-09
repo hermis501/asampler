@@ -25,6 +25,8 @@ namespace asampler
             { param_ids::editLayer,      "Edit Layer" },
             { param_ids::chopCount,      "Chop Count" },
             { param_ids::chopMode,       "Chop Mode" },
+            { param_ids::chopGrid,       "Chop Grid" },
+            { param_ids::chopDestination, "Chop Destination" },
             { param_ids::keyVelocity,    "Computer Key Velocity" },
             { param_ids::trimOnLoad,     "Trim Silence On Load" },
             { param_ids::auditionOnEdit, "Audition On Edit" },
