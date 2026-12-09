@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - **Chop only part of a sample.** Chop now cuts what lies between the pad's
   Start and End, so you can chop one bar out of a long sample. With Start and
