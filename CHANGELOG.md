@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- **F6 in REAPER reliably focuses the plugin window.** After ASampler had
+  spoken a message, F6 could give focus to a hidden window that ASampler uses
+  to send spoken messages to the screen reader, so the screen reader read
+  nothing. That window now passes focus on to the plugin's controls.
+
 ## 1.3.0
 
 - **Chop only part of a sample.** Chop now cuts what lies between the pad's
