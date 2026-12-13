@@ -207,4 +207,31 @@ TEST_CASE ("Announcements reach a UIA notification listener on the desktop",
     // interrupt = true must ask the screen reader to cut in, not queue.
     REQUIRE (listener.processingSeen() == NotificationProcessing_ImportantMostRecent);
 }
+
+// The notification window is the editor window's first child, and a host that
+// focuses the plugin's first child window (REAPER's F6) lands on it. It must
+// pass focus on to the editor window, or no control gets it and the screen
+// reader reads nothing.
+TEST_CASE ("The notification window passes keyboard focus to the editor window",
+           "[accessibility][announce]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+
+    juce::Component editor;
+    editor.setBounds (0, 0, 200, 100);
+    editor.setVisible (true);
+    editor.addToDesktop (0);
+    const auto editorHwnd = static_cast<HWND> (editor.getWindowHandle());
+    REQUIRE (editorHwnd != nullptr);
+
+    ScreenReaderAnnouncer announcer (editor);
+    announcer.prepare();
+
+    const auto notificationHwnd = FindWindowExW (editorHwnd, nullptr, L"ASamplerUiaAnnouncer", nullptr);
+    REQUIRE (notificationHwnd != nullptr);
+
+    SetFocus (nullptr);
+    SetFocus (notificationHwnd);
+    REQUIRE (GetFocus() == editorHwnd);
+}
 #endif

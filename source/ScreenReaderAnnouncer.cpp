@@ -169,6 +169,16 @@ namespace asampler
 
         LRESULT CALLBACK announcerWndProc (HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         {
+            // This window is the editor window's first child, so a host that
+            // focuses the plugin's first child window (REAPER's F6) lands here.
+            // Pass focus on to the editor window, which gives it to a control.
+            if (msg == WM_SETFOCUS)
+            {
+                if (auto parentWindow = GetParent (hwnd))
+                    SetFocus (parentWindow);
+                return 0;
+            }
+
             if (msg == WM_GETOBJECT && static_cast<long> (lParam) == static_cast<long> (UiaRootObjectId))
             {
                 auto* provider = reinterpret_cast<NotificationProvider*> (
