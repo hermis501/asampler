@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - **Pitch changes a note that is already sounding.** Hold an 808 or let a loop
   play and tune it while you listen. In Repitch mode, Original BPM and the
