@@ -106,7 +106,8 @@ namespace asampler
     {
         FromPad1     = 0,   // pads 1, 2, 3 ... (the behaviour before 1.3)
         FromSelected = 1,   // the source pad and the pads after it
-        EmptyPads    = 2    // pads holding no sample, after the source, wrapping
+        EmptyPads    = 2,   // pads holding no sample, after the source, wrapping
+        PadKeys      = 3    // the source pad itself, one slice per key (Slices mode)
     };
 
     // Slice length for ChopMode::BeatGrid, in beats. Append-only.
@@ -207,7 +208,8 @@ namespace asampler
     enum class PadMode : int
     {
         Fixed    = 0,
-        Keyboard = 1
+        Keyboard = 1,
+        Slices   = 2    // Note plays slice 1, each key up the next slice
     };
 
     // Note-repeat division. Append-only: AudioParameterChoice serialises by
@@ -674,6 +676,7 @@ namespace asampler
             int              wanted = 0;        // slices asked for
             std::vector<int> pads;              // destination pads, slice order (size = slices made)
             double           bpm = 0.0;         // Beat grid only
+            bool             toKeys = false;    // onto the source pad's keys (pads = source, repeated)
         };
         ChopPlan planChop (int sourcePadIndex) const;
         ChopPlan planChop (int sourcePadIndex, int numSlices, ChopMode mode) const;
@@ -1017,6 +1020,19 @@ namespace asampler
         // with the project and with kits. Empty = no name.
         void setPadName (int padIndex, const juce::String& name);
         juce::String getPadName (int padIndex) const;
+
+        // ---- Slices on one pad ----
+        //
+        // Boundaries (0..1 of the sample, slice k = [b[k], b[k+1]]) a chop
+        // onto the pad's keys set. In Slices mode the pad's Note plays slice
+        // 1 and each key up the next. Saved with the pad names (state, kits,
+        // copy/paste); an empty list plays Start to End on the Note.
+        std::vector<float> getPadSlices (int padIndex) const;
+        int  getPadSliceCount (int padIndex) const noexcept;   // 0 = none
+        void setPadSlices (int padIndex, std::vector<float> bounds);
+        void setPadSlicesUndoable (int padIndex, std::vector<float> bounds);
+        // The most slices a pad's keys can hold from its Note upward.
+        int  maxSliceKeys (int padIndex) const;
 
         // ---- Apply a setting to many pads ----
         //
@@ -1569,6 +1585,10 @@ namespace asampler
                               float regionStart, float regionEnd,
                               const std::vector<float>& bounds, const std::vector<int>& destPads,
                               const juce::String& how, int wanted);
+        ChopResult applyChopToKeys (int sourcePadIndex, const std::vector<float>& bounds,
+                                    const juce::String& how, int wanted);
+        // A loaded Slices pad whose keys include `midiNote`.
+        bool slicesPadCovers (int midiNote, int exceptPad = -1) const noexcept;
 
         // Tap tempo state (message thread).
         int                                tapTempoPad = -1;
@@ -1747,6 +1767,9 @@ namespace asampler
 
         // Pad names. Message thread.
         std::array<juce::String, kNumPads> padNames;
+        std::array<AtomicSharedPtr<const std::vector<float>>, kNumPads> padSlices;
+        std::array<std::atomic<int>, kNumPads> padSliceCount {};
+        struct PadSlicesAction;
 
         // Note learn: armed pad (-1 = off) and target; the audio thread writes
         // the captured note, the timer applies it.

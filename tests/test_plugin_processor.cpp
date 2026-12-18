@@ -299,7 +299,8 @@ TEST_CASE ("AudioParameterChoice label ordering is frozen",
     };
 
     check (param_ids::chopMode,  { "Equal", "Transients", "Transients (Spectral)", "Beat grid" });
-    check (param_ids::chopDestination, { "Pads 1 onwards", "Selected pad onwards", "Empty pads" });
+    check (param_ids::chopDestination, { "Pads 1 onwards", "Selected pad onwards", "Empty pads",
+                                         "Keys of the source pad" });
     check (param_ids::chopGrid,  { "1/16 note", "1/8 note", "1/4 note (beat)", "1/2 note", "1 bar", "2 bars" });
     check (param_ids::editLayer, { "Layer 1", "Layer 2", "Layer 3", "Layer 4",
                                    "Layer 5", "Layer 6", "Layer 7", "Layer 8" });
@@ -330,7 +331,7 @@ TEST_CASE ("AudioParameterChoice label ordering is frozen",
     check (param_ids::padRepeatRate (1),
            { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T" });
     check (param_ids::padMode (1),
-           { "Fixed", "Keyboard" });
+           { "Fixed", "Keyboard", "Slices" });
 }
 
 TEST_CASE ("clampReaderLengthToInt covers boundary inputs",

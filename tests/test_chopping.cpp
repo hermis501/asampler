@@ -658,3 +658,105 @@ TEST_CASE ("Ladder modes and Filter Drive reach a playing pad", "[ladder][filter
     CHECK (fm->getCurrentValueAsText() == "Ladder low-pass 24 dB");
     proc.releaseResources();
 }
+
+namespace
+{
+    // Level of the left channel at `at` samples after a note-on at 0.
+    float levelAfterNote (ASamplerProcessor& proc, int note, int at)
+    {
+        juce::AudioBuffer<float> buf (2, 4096);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), 0);
+        proc.processBlock (buf, midi);
+        const float v = std::abs (buf.getSample (0, at));
+        juce::MidiBuffer off;
+        off.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+        proc.processBlock (buf, off);
+        juce::MidiBuffer none;
+        proc.processBlock (buf, none);
+        return v;
+    }
+}
+
+TEST_CASE ("Chopping onto the pad's keys plays one slice per key", "[chop][slices][plugin]")
+{
+    ASamplerProcessor proc;
+    proc.prepareToPlay (kRate, 4096);
+    REQUIRE (proc.loadSampleForPad (0, writeRamp ("slices.wav", 4.0)) == ASamplerProcessor::LoadResult::Success);
+    setParam (proc, param_ids::padAttack (1), 0.0f);
+    setParam (proc, param_ids::padSustain (1), 1.0f);
+    setParam (proc, param_ids::padRelease (1), 0.0f);
+    setParam (proc, param_ids::chopDestination, (float) (int) ChopDestination::PadKeys);
+
+    CHECK (proc.describeChop (0) == "Chop Pad 1 into 16 onto its keys, C1 to D#2");
+
+    REQUIRE (proc.chopAcrossPads (0, 4, ChopMode::Equal) == ASamplerProcessor::ChopResult::Success);
+    CHECK (getParam (proc, param_ids::padMode (1)) == (float) (int) PadMode::Slices);
+    const auto bounds = proc.getPadSlices (0);
+    REQUIRE (bounds.size() == 5);
+    CHECK (bounds[1] == Approx (0.25f));
+    CHECK (proc.getLastStatusMessage().startsWith ("Chopped Pad 1 into 4 slices on its keys, C1 to D#1"));
+    CHECK (proc.describePadTrigger (0) == "4 slices on keys C1 to D#1");
+    // Other pads are untouched.
+    CHECK (proc.getPadContent (1) != ASamplerProcessor::PadContent::Loaded);
+
+    // Each key starts its own slice of the ramp: twice as far in, twice as loud.
+    const float s2 = levelAfterNote (proc, 37, 2000);
+    const float s3 = levelAfterNote (proc, 38, 2000);
+    REQUIRE (s2 > 0.05f);
+    CHECK (s3 / s2 == Approx (2.0f).margin (0.1f));
+    CHECK (levelAfterNote (proc, 36, 2000) < s2 * 0.2f);
+
+    SECTION ("undo puts the pad back")
+    {
+        REQUIRE (proc.undoLastAction());
+        CHECK (proc.getPadSlices (0).empty());
+        CHECK (getParam (proc, param_ids::padMode (1)) == (float) (int) PadMode::Fixed);
+    }
+
+    SECTION ("the slices are saved with the project")
+    {
+        juce::MemoryBlock block;
+        proc.getStateInformation (block);
+        ASamplerProcessor restored;
+        restored.setStateInformation (block.getData(), (int) block.getSize());
+        const auto again = restored.getPadSlices (0);
+        REQUIRE (again.size() == bounds.size());
+        CHECK (again[2] == Approx (bounds[2]));
+    }
+
+    SECTION ("a key a loaded pad is assigned to stays that pad's")
+    {
+        REQUIRE (proc.loadSampleForPad (1, writeRamp ("other.wav", 1.0)) == ASamplerProcessor::LoadResult::Success);
+        REQUIRE (proc.chopAcrossPads (0, 4, ChopMode::Equal) == ASamplerProcessor::ChopResult::Success);
+        CHECK (proc.getLastStatusMessage().contains ("1 key plays Pad 2 instead"));
+    }
+
+    SECTION ("copy and paste carry the slices")
+    {
+        REQUIRE (proc.copyPad (0));
+        REQUIRE (proc.pastePad (5));
+        CHECK (proc.getPadSlices (5) == bounds);
+    }
+
+    SECTION ("Clear All removes them")
+    {
+        proc.clearAllPads();
+        CHECK (proc.getPadSlices (0).empty());
+    }
+    proc.releaseResources();
+}
+
+TEST_CASE ("Tap chop can put its slices on the pad's keys", "[chop][slices][tapchop][plugin]")
+{
+    ASamplerProcessor proc;
+    REQUIRE (proc.loadSampleForPad (2, writeRamp ("tapkeys.wav", 4.0)) == ASamplerProcessor::LoadResult::Success);
+    setParam (proc, param_ids::chopDestination, (float) (int) ChopDestination::PadKeys);
+    REQUIRE (proc.chopAtPoints (2, { 0.3f, 0.6f }) == ASamplerProcessor::ChopResult::Success);
+    const auto b = proc.getPadSlices (2);
+    REQUIRE (b.size() == 4);
+    CHECK (b[1] == Approx (0.3f));
+    CHECK (b[3] == Approx (1.0f));
+    CHECK (getParam (proc, param_ids::padMode (3)) == (float) (int) PadMode::Slices);
+    CHECK (proc.getPadContent (3) != ASamplerProcessor::PadContent::Loaded);
+}

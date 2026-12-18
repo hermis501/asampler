@@ -192,7 +192,7 @@ namespace asampler
 
         // Keep aligned with enum class ChopDestination / ChopGrid.
         const juce::StringArray kChopDestinationLabels { "Pads 1 onwards", "Selected pad onwards",
-                                                         "Empty pads" };
+                                                         "Empty pads", "Keys of the source pad" };
         const juce::StringArray kChopGridLabels { "1/16 note", "1/8 note", "1/4 note (beat)",
                                                   "1/2 note", "1 bar", "2 bars" };
 
@@ -246,7 +246,7 @@ namespace asampler
 
         // Per-pad note-dispatch mode labels — keep aligned with enum class
         // PadMode in PluginProcessor.h. AudioParameterChoice serialises by index.
-        const juce::StringArray kPadModeLabels { "Fixed", "Keyboard" };
+        const juce::StringArray kPadModeLabels { "Fixed", "Keyboard", "Slices" };
 
         // Saturation-mode labels — keep aligned with enum class SaturationMode
         // in engine/Saturation.h. AudioParameterChoice serialises by index.
@@ -2121,6 +2121,22 @@ namespace asampler
                                  juce::roundToInt (padParams[padIndex].loopMode->load()));
         cfg.loopStartNorm  = padParams[padIndex].loopStart->load();
         cfg.loopEndNorm    = padParams[padIndex].loopEnd->load();
+
+        // Slices mode: the key picks the slice; the window is that slice's,
+        // and the loop points (which belong to the whole region) are off.
+        if (padMode == PadMode::Slices)
+        {
+            if (const auto bounds = padSlices[(std::size_t) padIndex].load(); bounds != nullptr)
+            {
+                const int k = midiNote - padRootNote;
+                if (k >= 0 && k + 1 < (int) bounds->size())
+                {
+                    cfg.startNorm = (*bounds)[(std::size_t) k];
+                    cfg.endNorm   = (*bounds)[(std::size_t) k + 1];
+                    cfg.loopMode  = LoopMode::Off;
+                }
+            }
+        }
         cfg.adsr.attack    = padParams[padIndex].attack->load();
         cfg.adsr.decay     = padParams[padIndex].decay->load();
         cfg.adsr.sustain   = padParams[padIndex].sustain->load();
@@ -2274,7 +2290,7 @@ namespace asampler
         //
         // Uses the raw incoming note, not the scale-snapped one, so a
         // note-off matches the note-on that the host actually sent.
-        const int triggerNote = (padMode == PadMode::Keyboard) ? midiNote : rootNote;
+        const int triggerNote = (padMode == PadMode::Keyboard || padMode == PadMode::Slices) ? midiNote : rootNote;
 
         // Tempo sync. Scale the playback ratio by (hostBpm / originalBpm)
         // so a chopped loop lines up with the project. Expressed in
@@ -2480,11 +2496,37 @@ namespace asampler
 
     bool ASamplerProcessor::keyboardPadCovers (int midiNote) const noexcept
     {
-        for (const auto& pp : padParams)
-            if (static_cast<PadMode> (juce::roundToInt (pp.mode->load())) == PadMode::Keyboard
+        for (int p = 0; p < kNumPads; ++p)
+        {
+            const auto& pp = padParams[(std::size_t) p];
+            const auto mode = static_cast<PadMode> (juce::roundToInt (pp.mode->load()));
+            if (mode == PadMode::Keyboard
                 && midiNote >= juce::roundToInt (pp.lowNote->load())
                 && midiNote <= juce::roundToInt (pp.highNote->load()))
                 return true;
+            if (mode == PadMode::Slices)
+            {
+                const int k = midiNote - juce::roundToInt (pp.note->load());
+                if (k > 0 && k < padSliceCount[(std::size_t) p].load (std::memory_order_relaxed))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    bool ASamplerProcessor::slicesPadCovers (int midiNote, int exceptPad) const noexcept
+    {
+        for (int p = 0; p < kNumPads; ++p)
+        {
+            if (p == exceptPad) continue;
+            const auto& pp = padParams[(std::size_t) p];
+            if (static_cast<PadMode> (juce::roundToInt (pp.mode->load())) != PadMode::Slices)
+                continue;
+            const int k = midiNote - juce::roundToInt (pp.note->load());
+            if (k >= 0 && k < juce::jmax (1, padSliceCount[(std::size_t) p].load (std::memory_order_relaxed))
+                && padHoldsLoadedSample (p))
+                return true;
+        }
         return false;
     }
 
@@ -2492,6 +2534,27 @@ namespace asampler
     {
         const auto& pp = padParams[(std::size_t) padIndex];
         const auto padMode = static_cast<PadMode> (juce::roundToInt (pp.mode->load()));
+
+        if (padMode == PadMode::Slices)
+        {
+            // The Note plays slice 1, each key up the next one.
+            const int k = midiNote - juce::roundToInt (pp.note->load());
+            if (k < 0 || k >= juce::jmax (1, padSliceCount[(std::size_t) padIndex].load (std::memory_order_relaxed)))
+                return false;
+            if (k == 0)
+                return true;
+            // A key a loaded Fixed pad is assigned to stays that pad's.
+            for (int p = 0; p < kNumPads; ++p)
+            {
+                const auto& other = padParams[(std::size_t) p];
+                if (p != padIndex
+                    && static_cast<PadMode> (juce::roundToInt (other.mode->load())) == PadMode::Fixed
+                    && juce::roundToInt (other.note->load()) == midiNote
+                    && padHoldsLoadedSample (p))
+                    return false;
+            }
+            return true;
+        }
 
         if (padMode != PadMode::Keyboard)
         {
@@ -2517,12 +2580,13 @@ namespace asampler
         for (int p = 0; p < kNumPads; ++p)
         {
             const auto& other = padParams[(std::size_t) p];
-            if (static_cast<PadMode> (juce::roundToInt (other.mode->load())) != PadMode::Keyboard
+            if (static_cast<PadMode> (juce::roundToInt (other.mode->load())) == PadMode::Fixed
                 && juce::roundToInt (other.note->load()) == midiNote
                 && padHoldsLoadedSample (p))
                 return false;
         }
-        return true;
+        // So does a key of a loaded Slices pad.
+        return ! slicesPadCovers (midiNote, padIndex);
     }
 
     void ASamplerProcessor::handlePitchBend (int wheelValue)
@@ -2580,7 +2644,7 @@ namespace asampler
             // every voice on the pad is equivalent (and stays simple).
             if (! oneShot)
             {
-                if (padMode == PadMode::Keyboard)
+                if (padMode == PadMode::Keyboard || padMode == PadMode::Slices)
                     voicePool.releasePadNote (i, midiNote);
                 else
                     voicePool.releasePad (i);
@@ -2978,6 +3042,144 @@ namespace asampler
         Content oldContent, newContent;
     };
 
+    namespace
+    {
+        juce::String slicesToString (const std::vector<float>& bounds)
+        {
+            juce::StringArray parts;
+            for (float b : bounds)
+                parts.add (juce::String (b, 7));
+            return parts.joinIntoString (" ");
+        }
+
+        // Rejects anything that is not a rising list of 0..1 values, so a
+        // damaged state can't hand the audio thread a backwards window.
+        std::vector<float> slicesFromString (const juce::String& text)
+        {
+            std::vector<float> out;
+            for (const auto& t : juce::StringArray::fromTokens (text, " ", ""))
+            {
+                if (t.isEmpty()) continue;
+                const float v = t.getFloatValue();
+                if (! std::isfinite (v) || v < 0.0f || v > 1.0f || (! out.empty() && v <= out.back()))
+                    return {};
+                out.push_back (v);
+            }
+            if (out.size() < 2 || out.size() > 129)
+                return {};
+            return out;
+        }
+    }
+
+    struct ASamplerProcessor::PadSlicesAction : public juce::UndoableAction
+    {
+        PadSlicesAction (ASamplerProcessor& p, int padIndex, std::vector<float> before, std::vector<float> after)
+            : proc (p), pad (padIndex), oldBounds (std::move (before)), newBounds (std::move (after)) {}
+
+        bool perform() override { proc.setPadSlices (pad, newBounds); return true; }
+        bool undo() override    { proc.setPadSlices (pad, oldBounds); return true; }
+        int  getSizeInUnits() override { return 1; }
+
+        ASamplerProcessor& proc;
+        int pad;
+        std::vector<float> oldBounds, newBounds;
+    };
+
+    std::vector<float> ASamplerProcessor::getPadSlices (int padIndex) const
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return {};
+        const auto s = padSlices[(std::size_t) padIndex].load();
+        return s != nullptr ? *s : std::vector<float> {};
+    }
+
+    int ASamplerProcessor::getPadSliceCount (int padIndex) const noexcept
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return 0;
+        return padSliceCount[(std::size_t) padIndex].load (std::memory_order_relaxed);
+    }
+
+    void ASamplerProcessor::setPadSlices (int padIndex, std::vector<float> bounds)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return;
+        if (bounds.size() < 2)
+            bounds.clear();
+        const int count = bounds.empty() ? 0 : (int) bounds.size() - 1;
+        if (getPadSlices (padIndex) == bounds) return;
+
+        // Count after the list on the way in, before it on the way out, so
+        // the audio thread never sees more slices than the list holds.
+        if (count < padSliceCount[(std::size_t) padIndex].load())
+            padSliceCount[(std::size_t) padIndex].store (count);
+        padSlices[(std::size_t) padIndex].store (bounds.empty() ? nullptr
+                                                 : std::make_shared<const std::vector<float>> (std::move (bounds)));
+        padSliceCount[(std::size_t) padIndex].store (count);
+        if (restoringState.load() == 0)
+            hostStateDirty.store (true);
+    }
+
+    void ASamplerProcessor::setPadSlicesUndoable (int padIndex, std::vector<float> bounds)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return;
+        auto before = getPadSlices (padIndex);
+        if (before == bounds) return;
+        undoManager.perform (new PadSlicesAction (*this, padIndex, std::move (before), std::move (bounds)));
+    }
+
+    int ASamplerProcessor::maxSliceKeys (int padIndex) const
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return 0;
+        const int root = juce::roundToInt (padParams[(std::size_t) padIndex].note->load());
+        return juce::jlimit (0, 64, 128 - root);
+    }
+
+    ASamplerProcessor::ChopResult
+    ASamplerProcessor::applyChopToKeys (int sourcePadIndex, const std::vector<float>& boundsIn,
+                                        const juce::String& how, int wanted)
+    {
+        const auto padName = "Pad " + juce::String (sourcePadIndex + 1);
+        auto bounds = boundsIn;
+        const int maxKeys = maxSliceKeys (sourcePadIndex);
+        if ((int) bounds.size() - 1 > maxKeys)
+            bounds.resize ((std::size_t) maxKeys + 1);
+        const int slices = (int) bounds.size() - 1;
+        if (slices < 1)
+        {
+            setStatus ("Cannot chop " + padName + " onto its keys: no keys above its Note");
+            return ChopResult::InvalidSliceCount;
+        }
+
+        beginUndoTransaction ("Chop " + padName + " onto its keys");
+        setPadSlicesUndoable (sourcePadIndex, bounds);
+        setRangedParam (param_ids::padMode (sourcePadIndex + 1), (float) (int) PadMode::Slices);
+
+        const int root = juce::roundToInt (padParams[(std::size_t) sourcePadIndex].note->load());
+        auto text = "Chopped " + padName + " into " + juce::String (slices) + (slices == 1 ? " slice" : " slices")
+                  + " on its keys, " + formatNote (root) + " to " + formatNote (root + slices - 1)
+                  + ", using " + how + ".";
+        if (slices < wanted)
+            text << " Only " << slices << " of the " << wanted << " slices fitted on the keys up to G8.";
+
+        // Keys a loaded Fixed pad is assigned to keep playing that pad.
+        std::vector<int> taken;
+        for (int k = 1; k < slices; ++k)
+            for (int p = 0; p < kNumPads; ++p)
+                if (p != sourcePadIndex
+                    && static_cast<PadMode> (juce::roundToInt (padParams[(std::size_t) p].mode->load())) == PadMode::Fixed
+                    && juce::roundToInt (padParams[(std::size_t) p].note->load()) == root + k
+                    && padHoldsLoadedSample (p))
+                {
+                    taken.push_back (p);
+                    break;
+                }
+        if (! taken.empty())
+            text << " " << juce::String ((int) taken.size()) << (taken.size() == 1 ? " key plays " : " keys play ")
+                 << describePadList (taken) << " instead, which " << (taken.size() == 1 ? "holds" : "hold")
+                 << " a sample on that note; change the pad's Note to move the slices.";
+        text << " Undo restores the pad.";
+        setStatus (text);
+        return ChopResult::Success;
+    }
+
     struct ASamplerProcessor::PadNameAction : public juce::UndoableAction
     {
         PadNameAction (ASamplerProcessor& p, int padIndex, juce::String before, juce::String after)
@@ -3356,6 +3558,8 @@ namespace asampler
 
         beginUndoTransaction ("Reset Pad " + juce::String (padIndex + 1));
         setLayerAudioUndoable (padIndex, layerIndex, nullptr, {});
+        if (layerIndex == 0)
+            setPadSlicesUndoable (padIndex, {});
         setStatus ("Reset Pad " + juce::String (padIndex + 1)
                    + " (Layer " + juce::String (layerIndex + 1) + ") to default");
     }
@@ -3536,6 +3740,9 @@ namespace asampler
         const int slices = (int) bounds.size() - 1;
         jassert (slices >= 1 && slices <= (int) destPads.size());
 
+        if (getCurrentChopDestination() == ChopDestination::PadKeys)
+            return applyChopToKeys (sourcePadIndex, bounds, how, wanted);
+
         // Everything below rewrites the sample and window on up to 32 pads.
         // One undo transaction puts all of them back, samples included: this
         // is the most destructive action in the plugin and the hardest to
@@ -3585,7 +3792,7 @@ namespace asampler
     ChopDestination ASamplerProcessor::getCurrentChopDestination() const
     {
         const int i = chopDestinationParam != nullptr ? juce::roundToInt (chopDestinationParam->load()) : 0;
-        return static_cast<ChopDestination> (juce::jlimit (0, 2, i));
+        return static_cast<ChopDestination> (juce::jlimit (0, 3, i));
     }
 
     ChopGrid ASamplerProcessor::getCurrentChopGrid() const
@@ -3629,6 +3836,7 @@ namespace asampler
                     out.push_back (p);
                 break;
             case ChopDestination::FromSelected:
+            case ChopDestination::PadKeys:   // pads elsewhere (16 Levels): as Selected pad onwards
                 for (int p = sourcePadIndex; p < kNumPads && (int) out.size() < wanted; ++p)
                     out.push_back (p);
                 break;
@@ -3683,6 +3891,17 @@ namespace asampler
             plan.wanted = juce::jmax (1, juce::roundToInt (plan.regionSeconds / grid));
         }
 
+        if (getCurrentChopDestination() == ChopDestination::PadKeys)
+        {
+            // Every slice goes to the source pad, one key each.
+            plan.toKeys = true;
+            plan.pads.assign ((std::size_t) juce::jmin (plan.wanted, maxSliceKeys (sourcePadIndex)), sourcePadIndex);
+            plan.valid = ! plan.pads.empty();
+            if (! plan.valid)
+                plan.problem = "no keys above the pad's Note";
+            return plan;
+        }
+
         plan.pads = chopDestinationPads (sourcePadIndex, plan.wanted);
         if (plan.pads.empty())
         {
@@ -3735,6 +3954,12 @@ namespace asampler
                  << " slices at " << juce::String (plan.bpm, 1) << " BPM";
         else
             text << " into " << (int) plan.pads.size();
+        if (plan.toKeys)
+        {
+            const int root = juce::roundToInt (padParams[(std::size_t) sourcePadIndex].note->load());
+            text << " onto its keys, " << formatNote (root) << " to " << formatNote (root + (int) plan.pads.size() - 1);
+            return text;
+        }
         text << ", replacing " << describePadList (plan.pads);
         return text;
     }
@@ -3768,7 +3993,9 @@ namespace asampler
         bounds.push_back (re);
 
         const int wanted = (int) bounds.size() - 1;
-        const auto dest = chopDestinationPads (sourcePadIndex, wanted);
+        auto dest = chopDestinationPads (sourcePadIndex, wanted);
+        if (plan.toKeys)
+            dest.assign ((std::size_t) juce::jmin (wanted, maxSliceKeys (sourcePadIndex)), sourcePadIndex);
         if (dest.empty())
         {
             setStatus ("Cannot chop: no pads to put the slices on");
@@ -5127,6 +5354,13 @@ namespace asampler
 
         const int root = juce::roundToInt (pp.note->load());
         const auto mode = static_cast<PadMode> (juce::roundToInt (pp.mode->load()));
+        if (mode == PadMode::Slices)
+        {
+            const int n = getPadSliceCount (padIndex);
+            if (n <= 1)
+                return "note " + formatNote (root) + ", no slices yet";
+            return juce::String (n) + " slices on keys " + formatNote (root) + " to " + formatNote (root + n - 1);
+        }
         if (mode != PadMode::Keyboard)
             return "note " + formatNote (root);
 
@@ -5829,6 +6063,7 @@ namespace asampler
             copiedPad.setProperty ("path" + juce::String (L),
                                    pads[padIndex].layers[(std::size_t) L].filePath, nullptr);
         copiedPad.setProperty ("name", padNames[(std::size_t) padIndex], nullptr);
+        copiedPad.setProperty ("slices", slicesToString (getPadSlices (padIndex)), nullptr);
 
         setStatus ("Copied Pad " + juce::String (p));
         return true;
@@ -5879,6 +6114,7 @@ namespace asampler
 
             // The name describes the sound, so it travels with the samples.
             padNames[(std::size_t) padIndex] = copiedPad.getProperty ("name", "").toString();
+            setPadSlices (padIndex, slicesFromString (copiedPad.getProperty ("slices", "").toString()));
         }
 
         setStatus ("Pasted onto Pad " + juce::String (p)
@@ -5894,9 +6130,11 @@ namespace asampler
             for (int L = 0; L < kNumLayers; ++L)
                 setLayerAudioUndoable (i, L, nullptr, {});
 
-        // Names describe the samples just removed.
+        // Names describe the samples just removed, and so do slices.
         for (auto& n : padNames)
             n.clear();
+        for (int i = 0; i < kNumPads; ++i)
+            setPadSlicesUndoable (i, {});
 
         setStatus ("Cleared all " + juce::String (kNumPads) + " pads - samples reset to default");
     }
@@ -6915,10 +7153,13 @@ namespace asampler
         juce::ValueTree names ("padnames");
         for (int i = 0; i < kNumPads; ++i)
         {
-            if (padNames[(std::size_t) i].isEmpty()) continue;
+            const auto slices = getPadSlices (i);
+            if (padNames[(std::size_t) i].isEmpty() && slices.empty()) continue;
             juce::ValueTree entry ("pad");
             entry.setProperty ("index", i, nullptr);
             entry.setProperty ("name", padNames[(std::size_t) i], nullptr);
+            if (! slices.empty())
+                entry.setProperty ("slices", slicesToString (slices), nullptr);
             names.appendChild (entry, nullptr);
         }
         return names;
@@ -6928,6 +7169,8 @@ namespace asampler
     {
         for (auto& n : padNames)
             n.clear();
+        for (int i = 0; i < kNumPads; ++i)
+            setPadSlices (i, {});
 
         if (! names.isValid()) return;
         for (int i = 0; i < names.getNumChildren(); ++i)
@@ -6935,7 +7178,10 @@ namespace asampler
             const auto entry = names.getChild (i);
             const int idx = entry.getProperty ("index", -1);
             if (idx >= 0 && idx < kNumPads)
+            {
                 padNames[(std::size_t) idx] = entry.getProperty ("name", "").toString().substring (0, 64);
+                setPadSlices (idx, slicesFromString (entry.getProperty ("slices", "").toString()));
+            }
         }
     }
 

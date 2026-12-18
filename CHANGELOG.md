@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **All slices on one pad.** Set Chop Destination to "Keys of the source
+  pad" and Chop or Tap chop keeps every slice on the pad: its Mode becomes
+  the new **Slices**, its Note plays slice 1 and each key up the next one,
+  so a whole chopped loop plays from the keyboard on one pad, with the pad's
+  envelope, filter and other settings. Releasing a key releases only its
+  slice. The slices are saved with projects and kits, copied with the pad,
+  shown on the waveform, and one undo step.
+
 ## 1.4.0
 
 - **Pitch changes a note that is already sounding.** Hold an 808 or let a loop

@@ -394,6 +394,7 @@
       <li><strong>Pads 1 onwards</strong> (default) fills pads 1, 2, 3 and so on.</li>
       <li><strong>Selected pad onwards</strong> fills the chopped pad and the pads after it.</li>
       <li><strong>Empty pads</strong> fills only pads that hold no sample, starting after the chopped pad, so nothing you have loaded is replaced.</li>
+      <li><strong>Keys of the source pad</strong> keeps all the slices on the one pad: see <a href="#slicekeys">All slices on one pad</a> below.</li>
     </ul>
     If there are fewer pads than slices, Chop makes the slices that fit and says how many.</li>
   <li>Press the Chop button. Its label says what it will replace, for example "Chop Pad 1 into 16, replacing pads 1 to 16".</li>
@@ -414,6 +415,17 @@
 </ul>
 
 <h3 id="levels">16 Levels</h3>
+<h3 id="slicekeys">All slices on one pad</h3>
+<p>With <strong>Chop Destination</strong> set to <strong>Keys of the source pad</strong>, Chop (and Tap chop) leave the other pads alone. The pad's <strong>Mode</strong> becomes <strong>Slices</strong>: its <strong>Note</strong> plays slice 1 and each key up plays the next slice, so a chopped loop of 16 slices is played from 16 keys of a MIDI keyboard or the piano roll. The Chop button says which keys, for example "Chop Pad 1 into 16 onto its keys, C1 to D#2".</p>
+<ul>
+  <li>Every slice uses the pad's other settings: envelope, filter, pitch, choke and so on. Max Voices 1 makes each slice cut off the one before, as on an MPC.</li>
+  <li>Releasing a key releases only that slice. Loop Mode is ignored in Slices mode, since the loop points belong to the whole sample.</li>
+  <li>If another pad holding a sample is assigned to one of those keys, that key keeps playing the other pad, and the chop tells you so. Change the Slices pad's Note to move the slices elsewhere. Pads that still hold the built-in tone step aside.</li>
+  <li>Change Chop Count, Chop Mode or Start and End and chop again to re-cut. The slices are saved with the project and kits, copied with Copy and Paste, and removed by Clear All and Reset. Chopping again after loading a different sample is a good idea: the slices stay at the same places in whatever sample the pad holds.</li>
+  <li>The waveform shows the slices as numbered lines. Describe and the pad's trigger description say how many slices there are and on which keys.</li>
+</ul>
+<p>Chop and undo it with <kbd>Ctrl</kbd>+<kbd>Z</kbd>; the pad goes back to its earlier Mode.</p>
+
 <p>16 Levels, in the pad menu, copies the selected pad onto 16 pads (chosen by Chop Destination), each one step further along one setting. It's the quickest way to play an 808 or a vocal chop as notes on the pads:</p>
 <ul>
   <li><strong>Pitch</strong>: a semitone higher on each pad, from the pad's own pitch up 15 semitones.</li>
@@ -719,7 +731,7 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
     <tr><td>Chop Count</td><td>2 to 32 slices</td><td>16 slices</td><td>Number of slices, and pads filled, by Chop.</td></tr>
     <tr><td>Chop Mode</td><td>Equal, Transients, Transients (Spectral), Beat grid</td><td>Equal</td><td>Where Chop cuts.</td></tr>
     <tr><td>Chop Grid</td><td>1/16 note, 1/8 note, 1/4 note (beat), 1/2 note, 1 bar, 2 bars</td><td>1/16 note</td><td>Slice length in Beat grid mode, at the pad's Original BPM.</td></tr>
-    <tr><td>Chop Destination</td><td>Pads 1 onwards, Selected pad onwards, Empty pads</td><td>Pads 1 onwards</td><td>Which pads Chop, Tap chop and 16 Levels fill.</td></tr>
+    <tr><td>Chop Destination</td><td>Pads 1 onwards, Selected pad onwards, Empty pads, Keys of the source pad</td><td>Pads 1 onwards</td><td>Which pads Chop, Tap chop and 16 Levels fill.</td></tr>
     <tr><td>Edit Layer</td><td>Layer 1 to 8</td><td>Layer 1</td><td>Layer that Load, Reset and Normalise act on.</td></tr>
     <tr><td>MIDI Learn</td><td>Off, Armed</td><td>Off</td><td>Binds the next controller you move to the last touched parameter.</td></tr>
     <tr><td>Pitch Bend Range</td><td>1 to 24 st</td><td>2 st</td><td>How far the pitch wheel bends.</td></tr>
@@ -757,7 +769,7 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
   <thead><tr><th scope="col">Parameter</th><th scope="col">Range</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
   <tbody>
     <tr><td>Note</td><td>C-2 to G8</td><td>C1 upwards: C1 to D#2 for pads 1 to 16, E2 to G3 for pads 17 to 32</td><td>Fixed mode: the note that plays the pad. Keyboard mode: the root, where the sample plays at its own pitch.</td></tr>
-    <tr><td>Mode</td><td>Fixed, Keyboard</td><td>Fixed</td><td>One note, or a range of notes pitched from the root.</td></tr>
+    <tr><td>Mode</td><td>Fixed, Keyboard, Slices</td><td>Fixed</td><td>One note; a range of notes pitched from the root; or one slice per key from the Note up (set by chopping onto the pad's keys).</td></tr>
     <tr><td>Low Note</td><td>C-2 to G8</td><td>C-2</td><td>Lowest note in Keyboard mode.</td></tr>
     <tr><td>High Note</td><td>C-2 to G8</td><td>G8</td><td>Highest note in Keyboard mode.</td></tr>
     <tr><td>Velocity Curve</td><td>Fixed, Soft, Linear, Hard</td><td>Linear</td><td>How velocity sets volume. Fixed ignores velocity.</td></tr>

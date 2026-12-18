@@ -150,6 +150,12 @@ namespace asampler
             changed = changed || siblings != before;
         }
 
+        if (auto slices = processor.getPadSlices (pad); slices != shownSlices)
+        {
+            shownSlices = std::move (slices);
+            changed = true;
+        }
+
         for (int m = 0; m < kNumMarkers; ++m)
         {
             const float v = markerValue (m);
@@ -307,6 +313,20 @@ namespace asampler
             g.drawVerticalLine ((int) x, area.getBottom() - 14.0f, area.getBottom());
             g.drawText (juce::String (number), juce::Rectangle<float> (x + 2.0f, area.getBottom() - 12.0f, 20.0f, 12.0f),
                         juce::Justification::centredLeft, false);
+        }
+
+        // This pad's own slices (Slices mode), numbered from 1.
+        {
+            const auto& bounds = shownSlices;
+            for (std::size_t k = 0; k + 1 < bounds.size(); ++k)
+            {
+                const float x = xForPosition (bounds[k]);
+                if (x < area.getX() || x > area.getRight()) continue;
+                g.setColour (kSibling);
+                g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
+                g.drawText (juce::String ((int) k + 1), juce::Rectangle<float> (x + 2.0f, area.getY() + 14.0f, 20.0f, 12.0f),
+                            juce::Justification::centredLeft, false);
+            }
         }
 
         // Markers.

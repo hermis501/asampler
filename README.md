@@ -31,6 +31,8 @@ own voice and speed.
   press Space at each hit while it plays. 16 Levels spreads one sound over 16
   pads in steps of pitch, volume, filter or decay. Snap to transients or zero
   crossings, fades, loop crossfades.
+- Keep every slice of a chop on one pad, one slice per key, and play the
+  whole loop from the keyboard.
 - Reverse, silence, fade, cut out or crop the part of a sample between Start
   and End, saved as a new file so the original stays untouched.
 - Set a loop's tempo from the detected BPM, from "this is 4 bars", or by
