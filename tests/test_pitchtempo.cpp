@@ -290,7 +290,7 @@ TEST_CASE ("Knobs move Pitch, Formant, Original BPM and Cutoff in musical steps"
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (1.0f));
     REQUIRE (press (pitch, juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier));
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (13.0f));
-    REQUIRE (press (pitch, juce::KeyPress::downKey, juce::ModifierKeys::ctrlModifier));
+    REQUIRE (press (pitch, juce::KeyPress::downKey, juce::ModifierKeys::commandModifier));
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (12.9f));
     REQUIRE (press (pitch, juce::KeyPress::downKey));
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (12.0f));
@@ -331,7 +331,7 @@ TEST_CASE ("Bracket keys change Pitch and Page keys step End by the grid", "[pit
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (1.0f));
     REQUIRE (editor.keyPressed (juce::KeyPress ('[', juce::ModifierKeys::shiftModifier, '{')));
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (-11.0f));
-    REQUIRE (editor.keyPressed (juce::KeyPress (']', juce::ModifierKeys::ctrlModifier, 0)));
+    REQUIRE (editor.keyPressed (juce::KeyPress (']', juce::ModifierKeys::commandModifier, 0)));
     CHECK (getParam (proc, param_ids::padPitch (1)) == Approx (-10.9f));
     REQUIRE (editor.keyPressed (juce::KeyPress ('\\', {}, '\\')));
     CHECK (getParam (proc, param_ids::padPitch (1)) == 0.0f);
