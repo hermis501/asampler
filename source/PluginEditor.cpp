@@ -371,6 +371,14 @@ namespace asampler
                    "Copy the pad onto 16 pads, each a step higher in pitch, louder, brighter or longer.");
         addButton (exportAllButton,      [this] { exportAllPads(); },
                    "Render every pad holding a sample to a folder as WAV files.");
+        addButton (matchKeyButton,       [this] { processor.matchPadToProjectKey (selectedPad(), false); },
+                   "Find the sample's key and set Pitch so it plays in the project's Key, the nearer way up or down.");
+        addButton (matchKeyToneButton,   [this] { processor.matchPadToProjectKey (selectedPad(), true); },
+                   "As Match key, and set Formant the opposite way so the sample keeps its tone.");
+        addButton (pitchUpButton,        [this] { processor.nudgePadPitch (selectedPad(), 1.0f); },
+                   "Raise the pad's Pitch a semitone. With Shift an octave, with Control 10 cents.");
+        addButton (pitchDownButton,      [this] { processor.nudgePadPitch (selectedPad(), -1.0f); },
+                   "Lower the pad's Pitch a semitone. With Shift an octave, with Control 10 cents.");
         addButton (moreButton,           [this] { showPadMenu (selectedPad()); },
                    "Every action for the selected pad, in a menu. Shift F10, the Applications key or a "
                    "right-click on a pad open it too.");
@@ -402,7 +410,8 @@ namespace asampler
                          normaliseButton.get(), spreadButton.get(), snapButton.get(), grabButton.get(),
                          renderStretchButton.get(), renderFormantsButton.get(), tuneButton.get(),
                          tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
-                         exportAllButton.get() })
+                         exportAllButton.get(), matchKeyButton.get(), matchKeyToneButton.get(),
+                         pitchUpButton.get(), pitchDownButton.get() })
             b->setVisible (false);
 
         setupLabel (statusLabel, "Ready. Press F1 for keyboard help.", 14.0f, false);
@@ -463,7 +472,8 @@ namespace asampler
                              normaliseButton.get(), spreadButton.get(), snapButton.get(), grabButton.get(),
                              renderStretchButton.get(), renderFormantsButton.get(), tuneButton.get(),
                              tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
-                             exportAllButton.get() })
+                             exportAllButton.get(), matchKeyButton.get(), matchKeyToneButton.get(),
+                             pitchUpButton.get(), pitchDownButton.get() })
                 next (*b);
             next (kitLabel);
             for (auto* b : { undoButton.get(), redoButton.get(), saveKitButton.get(), loadKitButton.get(),
@@ -759,6 +769,8 @@ namespace asampler
     {
         if (handleModeKey (key))
             return true;
+        if (handlePitchKey (key))
+            return true;
 
         const auto mods = key.getModifiers();
         const auto code = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode()));
@@ -806,6 +818,7 @@ namespace asampler
         if (mods.isShiftDown() && ! mods.isCommandDown() && ! mods.isAltDown())
         {
             if (code == 'n') { trySample (+1); return true; }
+            if (code == 'u') { processor.matchPadToProjectKey (selectedPad(), false); return true; }
             if (code == 'p') { trySample (-1); return true; }
 
             // Shift + a pad key says what the pad holds, without playing it.
@@ -925,6 +938,26 @@ namespace asampler
             return true;
         }
 
+        if (mode == Mode::TapTempo)
+        {
+            if (! processor.isTapTempoActive())
+            {
+                leaveMode();
+                return false;
+            }
+            if (key == juce::KeyPress::spaceKey)  { processor.tapTempoTap(); return true; }
+            if (key == juce::KeyPress::homeKey)   { processor.tapTempoReplay(); return true; }
+            if (key == juce::KeyPress::escapeKey) { processor.cancelTapTempo(); leaveMode(); return true; }
+            if (key == juce::KeyPress::returnKey)
+            {
+                processor.finishTapTempo();   // stays tapping when there were too few taps
+                if (! processor.isTapTempoActive())
+                    leaveMode();
+                return true;
+            }
+            return false;
+        }
+
         if (mode == Mode::TapChop)
         {
             if (! processor.isTapChopping())
@@ -1016,6 +1049,13 @@ namespace asampler
             const bool   forward = kc == juce::KeyPress::rightKey || kc == juce::KeyPress::upKey;
             next = juce::jlimit (0.0f, 1.0f, scrubValue + (forward ? step : -step));
         }
+        else if (kc == juce::KeyPress::pageUpKey || kc == juce::KeyPress::pageDownKey)
+        {
+            // One Chop Grid step at the pad's Original BPM.
+            const double seconds = processor.getPadReferenceSeconds (modePad);
+            const float  step = seconds > 0.0 ? (float) (processor.getPadGridSeconds (modePad) / seconds) : 0.0f;
+            next = juce::jlimit (0.0f, 1.0f, scrubValue + (kc == juce::KeyPress::pageUpKey ? step : -step));
+        }
         else if (kc == juce::KeyPress::homeKey) next = 0.0f;
         else if (kc == juce::KeyPress::endKey)  next = 1.0f;
         else
@@ -1024,7 +1064,10 @@ namespace asampler
         scrubValue = next;
         processor.previewSlicePoint (modePad, isEnd, scrubValue);
         lastAnnounced.clear();
-        announce (slicePointText (processor, modePad, isEnd, scrubValue));
+        auto text = slicePointText (processor, modePad, isEnd, scrubValue);
+        if (isEnd)
+            text << ", " << processor.describeLengthInBeats (modePad, processor.getSlicePoint (modePad, false), scrubValue);
+        announce (text);
         return true;
     }
 
@@ -1048,6 +1091,8 @@ namespace asampler
             processor.cancelPreview (modePad);
         if (mode == Mode::TapChop)
             processor.cancelTapChop();
+        if (mode == Mode::TapTempo)
+            processor.cancelTapTempo();
 
         mode       = wanted;
         modePad    = selectedPad();
@@ -1346,15 +1391,81 @@ namespace asampler
         for (int bars : { 1, 2, 4, 8, 16 })
             menu.addItem (100 + bars, "Start to End is " + juce::String (bars) + (bars == 1 ? " bar" : " bars")
                                           + ": fit it to the project tempo");
+        menu.addItem (200, "Original BPM times 2 (the tempo was found at half speed)");
+        menu.addItem (201, "Original BPM divided by 2 (the tempo was found at double speed)");
+        menu.addItem (202, "Tap tempo: press Space on each beat, Enter sets Original BPM");
+
+        menu.addSectionHeader ("Speed");
+        menu.addItem (210, "Play at double time");
+        menu.addItem (211, "Play at half time");
+        menu.addItem (212, "Play at normal speed");
+
+        menu.addSectionHeader ("Beat grid, from Start at Original BPM (moves End)");
+        menu.addItem (300 + 1,  "Start to End exactly 1 beat");
+        menu.addItem (300 + 2,  "Start to End exactly 2 beats");
+        menu.addItem (300 + 4,  "Start to End exactly 1 bar");
+        menu.addItem (300 + 8,  "Start to End exactly 2 bars");
+        menu.addItem (300 + 16, "Start to End exactly 4 bars");
+        menu.addItem (399, "Snap End to the nearest Chop Grid step");
 
         juce::Component::SafePointer<ASamplerEditor> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuTarget (tempoButton.get())),
             [safe, pad] (int result)
             {
                 if (safe == nullptr || result <= 0) return;
-                if (result == 1) safe->processor.setOriginalBpmFromSample (pad);
-                else             safe->processor.fitPadToBars (pad, result - 100);
+                auto& p = safe->processor;
+                if (result == 1)               p.setOriginalBpmFromSample (pad);
+                else if (result < 200)         p.fitPadToBars (pad, result - 100);
+                else if (result == 200)        p.scaleOriginalBpm (pad, 2.0);
+                else if (result == 201)        p.scaleOriginalBpm (pad, 0.5);
+                else if (result == 202)        safe->tapTempo();
+                else if (result == 210)        p.setPadSpeedPercent (pad, 100.0f);
+                else if (result == 211)        p.setPadSpeedPercent (pad, -100.0f);
+                else if (result == 212)        p.setPadSpeedPercent (pad, 0.0f);
+                else if (result == 399)        p.snapPadEndToGrid (pad);
+                else if (result > 300)         p.setPadLengthInBeats (pad, result - 300);
             });
+    }
+
+    void ASamplerEditor::tapTempo()
+    {
+        if (mode == Mode::TrySample)
+            processor.cancelPreview (modePad);
+        if (mode == Mode::TapChop)
+            processor.cancelTapChop();
+        if (mode == Mode::EditStart || mode == Mode::EditEnd)
+            processor.stopPreview();
+        mode = Mode::Normal;
+
+        if (processor.startTapTempo (selectedPad()))
+        {
+            mode    = Mode::TapTempo;
+            modePad = selectedPad();
+        }
+        refreshLabels();
+    }
+
+    bool ASamplerEditor::handlePitchKey (const juce::KeyPress& key)
+    {
+        // [ and ] (or what Shift makes of them) move Pitch, \ resets it.
+        const auto mods = key.getModifiers();
+        if (mods.isAltDown())
+            return false;
+        const int kc = key.getKeyCode();
+        const bool down  = kc == '[' || kc == '{';
+        const bool up    = kc == ']' || kc == '}';
+        const bool reset = (kc == '\\' || kc == '|') && ! mods.isCommandDown();
+        if (! (down || up || reset))
+            return false;
+
+        const int pad = selectedPad();
+        if (reset)
+            return processor.resetPadPitch (pad), true;
+
+        const bool octave = mods.isShiftDown() || kc == '{' || kc == '}';
+        const float step = mods.isCommandDown() ? 0.1f : (octave ? 12.0f : 1.0f);
+        processor.nudgePadPitch (pad, up ? step : -step);
+        return true;
     }
 
     void ASamplerEditor::showSectionMenu()
@@ -1600,6 +1711,11 @@ namespace asampler
                "K learns the pad's note from the next MIDI note. F2 renames the pad. "
                "I describes the sample. B bounces the pad to the next empty pad. "
                "U tunes the pad to the sample's detected pitch. "
+               "Left and right square brackets lower and raise the pad's Pitch a semitone, with Shift an "
+               "octave, with " + kCmd + " 10 cents; backslash puts it back to 0. Shift U matches the sample "
+               "to the project's Key. In the settings, arrows move Pitch and Formant by semitones and "
+               "Original BPM by whole BPM, with " + kCmd + " in finer steps. While editing Start or End, "
+               "Page Up and Page Down move one Chop Grid step at the pad's Original BPM. "
                "H starts a tap chop: the pad plays from Start to End, Space marks each hit, Enter chops at "
                "the marks, Escape cancels; Up and Down review the marks, Left and Right move one, Backspace "
                "removes it. Chop slices only the part between Start and End; Chop Count, Chop Mode, "
@@ -1734,6 +1850,10 @@ namespace asampler
         setButtonLabel (*sectionButton,  "Edit " + padN + layerSuffix + " between Start and End...");
         setButtonLabel (*levelsButton,   "16 Levels from " + padN + "...");
         setButtonLabel (*exportAllButton, "Export all pads as WAV files...");
+        setButtonLabel (*matchKeyButton,  "Match " + padN + " to the project key (Shift+U)");
+        setButtonLabel (*matchKeyToneButton, "Match " + padN + " to the project key, keeping its tone");
+        setButtonLabel (*pitchUpButton,   "Pitch of " + padN + " up a semitone (])");
+        setButtonLabel (*pitchDownButton, "Pitch of " + padN + " down a semitone ([)");
         setButtonLabel (*copyButton,     "Copy " + padN);
         setButtonLabel (*pasteButton,    "Paste onto " + padN);
         setButtonLabel (*normaliseButton, "Normalise " + padN + (layer > 0 ? layerSuffix : ", layer 1"));
@@ -1888,6 +2008,10 @@ namespace asampler
         constexpr int kSaveAudioItem      = 1000;
         constexpr int kAutomationOffItem  = 1001;
         constexpr int kMidiLearnItem      = 1002;
+        // MIDI item in REAPER: base + 0 time selection, + bars (1..16);
+        // the "only" variants add 100.
+        constexpr int kMidiItemFitBase    = 1100;
+        constexpr int kMidiItemOnlyBase   = 1200;
     }
 
     juce::PopupMenu ASamplerEditor::buildPadMenu (int padIndex)
@@ -1917,14 +2041,17 @@ namespace asampler
             // appended, so the ids above stay put; shown in Play and edit
             tuneButton.get(),
             tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
-            exportAllButton.get() };
+            exportAllButton.get(), matchKeyButton.get(), matchKeyToneButton.get(),
+            pitchUpButton.get(), pitchDownButton.get() };
 
         juce::PopupMenu sample, edit, pads, render;
         for (int i = 0; i < (int) buttons.size(); ++i)
         {
             auto* b = buttons[(std::size_t) i];
             const int id = i + 1;
-            if (b == tuneButton.get() || b == tempoButton.get() || b == sectionButton.get()) add (edit, b, id);
+            if (b == tuneButton.get() || b == tempoButton.get() || b == sectionButton.get()
+                || b == matchKeyButton.get() || b == matchKeyToneButton.get()
+                || b == pitchUpButton.get() || b == pitchDownButton.get()) add (edit, b, id);
             else if (i <= 6)  add (sample, b, id, b != keepTryButton.get() || processor.isPreviewing (padIndex));
             else if (i <= 14) add (edit, b, id);
             else if (i <= 19) add (pads, b, id);
@@ -1946,6 +2073,23 @@ namespace asampler
             menu.addItem (kMidiLearnItem, "MIDI learn (first move to a setting in the settings panel)", false);
         menu.addItem (kAutomationOffItem, "Turn off all ASampler automation in REAPER",
                       processor.getReaperApi().canAutomate());
+
+        {
+            const bool can = processor.getReaperApi().canInsertMidiItems();
+            const auto padN = "Pad " + juce::String (padIndex + 1);
+            juce::PopupMenu midi;
+            midi.addSectionHeader ("Fit the sample to the length and insert the item");
+            for (int bars : { 1, 2, 4, 8, 16 })
+                midi.addItem (kMidiItemFitBase + bars, juce::String (bars) + (bars == 1 ? " bar" : " bars")
+                                                           + " from the edit cursor, fitting the sample", can);
+            midi.addItem (kMidiItemFitBase, "The time selection, fitting the sample", can);
+            midi.addSectionHeader ("Insert the item only");
+            for (int bars : { 1, 2, 4, 8, 16 })
+                midi.addItem (kMidiItemOnlyBase + bars, juce::String (bars) + (bars == 1 ? " bar" : " bars")
+                                                            + " from the edit cursor", can);
+            midi.addItem (kMidiItemOnlyBase, "The time selection", can);
+            menu.addSubMenu ("MIDI item for " + padN + " in REAPER", midi, can);
+        }
         return menu;
     }
 
@@ -1959,6 +2103,13 @@ namespace asampler
         if (itemId == kAutomationOffItem)
         {
             processor.disableAllReaperAutomation();
+            return;
+        }
+        if (itemId >= kMidiItemFitBase && itemId <= kMidiItemOnlyBase + 16)
+        {
+            const bool fit = itemId < kMidiItemOnlyBase;
+            const int  bars = itemId - (fit ? kMidiItemFitBase : kMidiItemOnlyBase);
+            processor.insertReaperMidiItem (selectedPad(), (double) bars, fit);
             return;
         }
         if (itemId == kMidiLearnItem)
@@ -1978,7 +2129,8 @@ namespace asampler
             // appended, so the ids above stay put; shown in Play and edit
             tuneButton.get(),
             tapChopButton.get(), tempoButton.get(), sectionButton.get(), levelsButton.get(),
-            exportAllButton.get() };
+            exportAllButton.get(), matchKeyButton.get(), matchKeyToneButton.get(),
+            pitchUpButton.get(), pitchDownButton.get() };
 
         if (juce::isPositiveAndBelow (itemId - 1, (int) buttons.size()))
             if (auto* b = buttons[(std::size_t) (itemId - 1)]; b != nullptr && b->onClick)

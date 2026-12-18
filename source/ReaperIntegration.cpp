@@ -98,6 +98,16 @@ namespace asampler
                 api.getSetEnvelopeInfoString = reinterpret_cast<bool (*) (void*, const char*, char*, bool)> (get ("GetSetEnvelopeInfo_String"));
                 api.trackListAdjustWindows  = reinterpret_cast<void (*) (bool)> (get ("TrackList_AdjustWindows"));
 
+                api.createNewMidiItemInProj = reinterpret_cast<void* (*) (void*, double, double, const bool*)> (get ("CreateNewMIDIItemInProj"));
+                api.midiGetPpqPosFromProjTime = reinterpret_cast<double (*) (void*, double)> (get ("MIDI_GetPPQPosFromProjTime"));
+                api.midiInsertNote          = reinterpret_cast<bool (*) (void*, bool, bool, double, double, int, int, int, const bool*)> (get ("MIDI_InsertNote"));
+                api.getCursorPositionEx     = reinterpret_cast<double (*) (void*)> (get ("GetCursorPositionEx"));
+                api.getSetLoopTimeRange2    = reinterpret_cast<void (*) (void*, bool, bool, double*, double*, bool)> (get ("GetSet_LoopTimeRange2"));
+                api.timeMap2TimeToQn        = reinterpret_cast<double (*) (void*, double)> (get ("TimeMap2_timeToQN"));
+                api.timeMap2QnToTime        = reinterpret_cast<double (*) (void*, double)> (get ("TimeMap2_QNToTime"));
+                api.undoBeginBlock2         = reinterpret_cast<void (*) (void*)> (get ("Undo_BeginBlock2"));
+                api.undoEndBlock2           = reinterpret_cast<void (*) (void*, const char*, int)> (get ("Undo_EndBlock2"));
+
                 // Kept (with the reference queryInterface added) so the parent
                 // track can be asked for later; released in the destructor.
                 reaperHost = rh;

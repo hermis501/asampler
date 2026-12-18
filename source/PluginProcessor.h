@@ -742,6 +742,48 @@ namespace asampler
         bool editSampleSection (int padIndex, SectionEdit op);
         static juce::File getEditsFolder();
 
+        // ---- Pitch and tempo commands ----
+        //
+        // Each is one undo step and says what it did.
+        bool nudgePadPitch (int padIndex, float semitones);
+        bool resetPadPitch (int padIndex);
+        // Original BPM times `factor` (2 or 0.5): for a tempo detected at
+        // double or half time.
+        bool scaleOriginalBpm (int padIndex, double factor);
+        // Speed in percent: +100 double time, -100 half time, 0 normal.
+        bool setPadSpeedPercent (int padIndex, float percent);
+
+        // Tap tempo: the pad's Start..End plays, taps in time with it give
+        // a BPM (the median of the last intervals; a pause over 2 s starts
+        // again), finishTapTempo sets Original BPM.
+        bool   startTapTempo (int padIndex);
+        bool   isTapTempoActive() const noexcept { return tapTempoPad >= 0; }
+        int    getTapTempoPad() const noexcept   { return tapTempoPad; }
+        int    tapTempoTap (double timeMs = -1.0);   // returns the tap count
+        double getTapTempoBpm() const;               // 0 until three taps
+        void   tapTempoReplay();
+        bool   finishTapTempo();
+        void   cancelTapTempo();
+
+        // ---- Beat grid for Start and End ----
+        //
+        // Lengths at the pad's Original BPM. The grid starts at Start: put
+        // Start on the downbeat, then these place End.
+        double getPadBeatSeconds (int padIndex) const;       // one beat
+        double getPadGridSeconds (int padIndex) const;       // one Chop Grid step
+        bool   setPadLengthInBeats (int padIndex, double beats);
+        bool   snapPadEndToGrid (int padIndex);
+        // "4 beats from Start", "1 bar and 1.50 beats from Start".
+        juce::String describeLengthInBeats (int padIndex, float startNorm, float endNorm) const;
+
+        // ---- Key ----
+        //
+        // Detect the sample's key between Start and End and set Pitch to the
+        // nearest transposition (at most 6 semitones) into the global Key
+        // (and its relative major or minor). `keepTone` also sets Formant to
+        // the opposite shift, so the sample keeps its character.
+        bool matchPadToProjectKey (int padIndex, bool keepTone);
+
         // Render every pad holding a sample to `folder` as 24-bit WAVs, named
         // like "Pad 3 Kick 01.wav". Returns how many were written.
         int exportAllPads (const juce::File& folder);
@@ -1106,6 +1148,15 @@ namespace asampler
         // ASampler window to be REAPER's focused FX, which it is while the
         // user is in it.
         bool toggleReaperAutomation (juce::AudioProcessorParameter* param);
+        // A MIDI item on ASampler's own REAPER track holding one note that
+        // plays the pad for the whole item: `bars` long from the edit cursor
+        // (4 beats a bar, following the project's tempo map), or over the
+        // time selection when `bars` <= 0. With `fitSample`, the pad's Start
+        // to End is first fitted to the same length (Original BPM, Tempo
+        // Sync on), so the sample lasts exactly as long as the item. One
+        // REAPER undo step for the item; the fit is an ASampler undo step.
+        bool insertReaperMidiItem (int padIndex, double bars, bool fitSample);
+
         // Every active envelope of this ASampler made inactive (points
         // kept). Returns how many, or -1 when it couldn't look.
         int  disableAllReaperAutomation();
@@ -1353,6 +1404,9 @@ namespace asampler
         // per pad per block and pushed onto that pad's sounding voices so
         // automation is audible mid-note. See VoiceLiveParams.
         VoiceLiveParams buildLiveParams (int padIndex) const;
+        // The pad's Pitch plus Repitch tempo sync, in semitones: what a live
+        // change may move on a sounding voice.
+        float livePitchSemitonesFor (int padIndex) const;
 
         // Which layers a trigger plays, per the pad's Layer Mode, written to
         // `out` (room for kNumLayers); returns how many. Velocity mode returns
@@ -1515,6 +1569,11 @@ namespace asampler
                               float regionStart, float regionEnd,
                               const std::vector<float>& bounds, const std::vector<int>& destPads,
                               const juce::String& how, int wanted);
+
+        // Tap tempo state (message thread).
+        int                                tapTempoPad = -1;
+        std::vector<double>                tapTempoTimes;    // ms
+        void playPadRegion (int padIndex);
 
         // Tap chop state (message thread).
         int                                tapPad = -1;

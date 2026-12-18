@@ -56,6 +56,20 @@ namespace asampler
         bool   (*getSetEnvelopeInfoString) (void* envelope, const char* parm, char* buf, bool set) = nullptr;
         void   (*trackListAdjustWindows) (bool isMinor)                    = nullptr;
 
+        // A MIDI item on this instance's own track, with one note for a pad,
+        // at the edit cursor or over the time selection.
+        void*  (*createNewMidiItemInProj) (void* track, double start, double end, const bool* qn) = nullptr;
+        double (*midiGetPpqPosFromProjTime) (void* take, double time)     = nullptr;
+        bool   (*midiInsertNote) (void* take, bool selected, bool muted, double startPpq, double endPpq,
+                                  int chan, int pitch, int vel, const bool* noSort) = nullptr;
+        double (*getCursorPositionEx) (void* project)                      = nullptr;
+        void   (*getSetLoopTimeRange2) (void* project, bool isSet, bool isLoop, double* start, double* end,
+                                        bool allowAutoSeek) = nullptr;
+        double (*timeMap2TimeToQn) (void* project, double time)           = nullptr;
+        double (*timeMap2QnToTime) (void* project, double qn)             = nullptr;
+        void   (*undoBeginBlock2) (void* project)                          = nullptr;
+        void   (*undoEndBlock2) (void* project, const char* desc, int extraFlags) = nullptr;
+
         // The track (1) or project (3) this instance sits in, asked of REAPER
         // when needed (it can move). Null outside REAPER.
         std::function<void* (int)> getParent;
@@ -69,6 +83,14 @@ namespace asampler
         }
 
         bool canRecord() const noexcept { return csurfOnRecord != nullptr; }
+
+        bool canInsertMidiItems() const noexcept
+        {
+            return createNewMidiItemInProj != nullptr && midiGetPpqPosFromProjTime != nullptr
+                && midiInsertNote != nullptr && getCursorPositionEx != nullptr
+                && getSetLoopTimeRange2 != nullptr && timeMap2TimeToQn != nullptr
+                && timeMap2QnToTime != nullptr && getActiveTake != nullptr && getParent != nullptr;
+        }
 
         bool canGrabSeveralItems() const noexcept
         {

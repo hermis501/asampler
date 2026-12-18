@@ -108,6 +108,19 @@ namespace asampler
                     return true;
                 }
 
+                if (param != nullptr && ! mods.isAltDown())
+                {
+                    const int kc = key.getKeyCode();
+                    const bool up   = kc == juce::KeyPress::rightKey || kc == juce::KeyPress::upKey;
+                    const bool down = kc == juce::KeyPress::leftKey  || kc == juce::KeyPress::downKey;
+                    float plain = 0.0f;
+                    if ((up || down) && musicalTarget (up, mods, plain))
+                    {
+                        setValue (plain, juce::sendNotificationSync);
+                        return true;
+                    }
+                }
+
                 if (param != nullptr && ! mods.isCommandDown() && ! mods.isAltDown())
                 {
                     // JUCE steps by the parameter's interval, which is 1 Hz on
@@ -140,6 +153,44 @@ namespace asampler
             }
 
         private:
+            // Settings with a musical unit step in it rather than in percent:
+            // Pitch and Formant by semitones (Shift an octave, Ctrl 10 cents),
+            // Original BPM by whole BPM (Shift 10, Ctrl 0.1), Filter Cutoff by
+            // semitones (Shift an octave). A plain or Ctrl press lands on the
+            // next whole step, so 2.37 goes to 3, not 3.37.
+            bool musicalTarget (bool up, juce::ModifierKeys mods, float& plain) const
+            {
+                auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (param);
+                if (withId == nullptr || ! withId->paramID.startsWith ("pad_"))
+                    return false;
+                const auto field = withId->paramID.fromLastOccurrenceOf ("_", false, false);
+                const float now  = (float) getValue();
+                const float dir  = up ? 1.0f : -1.0f;
+
+                auto nextMultiple = [now, up] (float step)
+                {
+                    const float k = now / step;
+                    return (up ? std::floor (k + 1.0e-3f) + 1.0f : std::ceil (k - 1.0e-3f) - 1.0f) * step;
+                };
+
+                if (field == "pitch" || field == "formant")
+                    plain = mods.isShiftDown()   ? now + 12.0f * dir
+                          : mods.isCommandDown() ? nextMultiple (0.1f)
+                                                 : nextMultiple (1.0f);
+                else if (field == "obpm")
+                    plain = mods.isShiftDown()   ? now + 10.0f * dir
+                          : mods.isCommandDown() ? nextMultiple (0.1f)
+                                                 : nextMultiple (1.0f);
+                else if (field == "filtcut")
+                    plain = now * std::exp2 ((mods.isShiftDown() ? 12.0f : 1.0f) * dir / 12.0f);
+                else
+                    return false;
+
+                const auto& range = param->getNormalisableRange();
+                plain = range.snapToLegalValue (juce::jlimit (range.start, range.end, plain));
+                return true;
+            }
+
             float normalisedStep() const
             {
                 const int steps = param->getNumSteps();

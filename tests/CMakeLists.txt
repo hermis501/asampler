@@ -21,6 +21,7 @@ add_executable(ASamplerTests
     test_layers.cpp
     test_workflow.cpp
     test_chopping.cpp
+    test_pitchtempo.cpp
 )
 
 # Link the plugin's SharedCode static library so tests can construct the real

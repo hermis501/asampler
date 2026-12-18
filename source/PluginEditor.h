@@ -111,7 +111,7 @@ namespace asampler
         float getUiScale() const noexcept { return uiScale; }
 
         // What the arrow and Enter / Escape keys currently do.
-        enum class Mode { Normal, EditStart, EditEnd, TrySample, TapChop };
+        enum class Mode { Normal, EditStart, EditEnd, TrySample, TapChop, TapTempo };
         Mode getMode() const noexcept { return mode; }
 
         // ---- For tests ----
@@ -206,6 +206,9 @@ namespace asampler
         void chopSelected();
         void tapChop();                  // H: start, or finish when already tapping
         void showTempoMenu();
+        void tapTempo();
+        // [ ] and \ on the pad: Pitch down / up / back to 0.
+        bool handlePitchKey (const juce::KeyPress& key);
         void showSectionMenu();
         void showLevelsMenu();
         void exportAllPads();
@@ -297,7 +300,8 @@ namespace asampler
                                           grabButton, renderStretchButton, renderFormantsButton,
                                           tuneButton, moreButton,
                                           tapChopButton, tempoButton, sectionButton, levelsButton,
-                                          exportAllButton;
+                                          exportAllButton, matchKeyButton, matchKeyToneButton,
+                                          pitchUpButton, pitchDownButton;
 
         juce::Label kitLabel;
         std::unique_ptr<juce::TextButton> undoButton, redoButton, saveKitButton, loadKitButton,

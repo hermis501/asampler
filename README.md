@@ -33,7 +33,10 @@ own voice and speed.
   crossings, fades, loop crossfades.
 - Reverse, silence, fade, cut out or crop the part of a sample between Start
   and End, saved as a new file so the original stays untouched.
-- Set a loop's tempo from the detected BPM, or from "this is 4 bars".
+- Set a loop's tempo from the detected BPM, from "this is 4 bars", or by
+  tapping; cut a loop to exactly 1, 2 or 4 bars on the beat grid.
+- Tune by ear: ] and [ move a pad's pitch a semitone while it plays, and
+  Shift+U transposes a sample into the project's key.
 - Set Start and End by ear: T and O, then the arrow keys. Each step plays a
   short snippet around the point.
 - Browse a folder with N and P, or try the next sample in the beat with

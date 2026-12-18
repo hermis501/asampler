@@ -153,10 +153,10 @@
 <ul>
   <li>The first control is the <strong>Settings section</strong> list: Main, Trigger, Envelope, Slice, Filter and so on. Choose a section with the arrow keys; only that section's settings follow, so the Tab order stays short.</li>
   <li>Tab then moves through the section's settings. Each reads its name and value, for example "Filter Cutoff, 1.20 kHz".</li>
-  <li><strong>Knobs:</strong> the arrow keys change the value by 1% of its range, or by one step on stepped settings such as notes. <kbd>Shift</kbd> with an arrow moves 10%. <kbd>Home</kbd> and <kbd>End</kbd> go to the lowest and highest value. <kbd>Enter</kbd> opens a box to type a value, such as "480 ms" or "-6 dB"; <kbd>Enter</kbd> again sets it. With a mouse, drag a knob up or down, and double-click it to return to its default.</li>
+  <li><strong>Knobs:</strong> the arrow keys change the value by 1% of its range, or by one step on stepped settings such as notes. <kbd>Shift</kbd> with an arrow moves 10%. Some settings step in musical units instead: <strong>Pitch</strong> and <strong>Formant</strong> move a semitone (with <kbd>Shift</kbd> an octave, with <kbd>Ctrl</kbd> 10 cents), <strong>Original BPM</strong> moves 1 BPM (with <kbd>Shift</kbd> 10, with <kbd>Ctrl</kbd> 0.1), and <strong>Filter Cutoff</strong> moves a semitone (with <kbd>Shift</kbd> an octave). A press lands on the next whole step, so a Pitch of 2.37 goes to 3. <kbd>Home</kbd> and <kbd>End</kbd> go to the lowest and highest value. <kbd>Enter</kbd> opens a box to type a value, such as "480 ms" or "-6 dB"; <kbd>Enter</kbd> again sets it. With a mouse, drag a knob up or down, and double-click it to return to its default.</li>
   <li><strong>Lists</strong> (such as Mode or Filter Mode) change with the arrow keys, and <strong>checkboxes</strong> (such as Reverse) with <kbd>Space</kbd>.</li>
   <li>Selecting another pad switches the settings to that pad, and you stay on the same control.</li>
-  <li><strong>Global</strong>, the last section in the list, holds the settings that belong to the whole plugin rather than one pad: Master Gain, Pitch Bend Range, Key and Scale, Edit Layer, Chop Count and Chop Mode, Computer Key Velocity, Trim Silence On Load, Audition On Edit and MIDI Learn. With it, every ASampler parameter can be set from the plugin window, in any host.</li>
+  <li><strong>Global</strong>, the last section in the list, holds the settings that belong to the whole plugin rather than one pad: Master Gain, Pitch Bend Range, Key and Scale, Edit Layer, Chop Count, Chop Mode, Chop Grid and Chop Destination, Computer Key Velocity, Trim Silence On Load, Audition On Edit and MIDI Learn. With it, every ASampler parameter can be set from the plugin window, in any host.</li>
   <li><strong>Finding a setting:</strong> <kbd>Ctrl</kbd>+<kbd>F</kbd>, from anywhere in the window, opens a <strong>Find setting</strong> box. Type part of a setting's name, in any section: "cutoff", "env rel" or "lfo 2 rate". Each word you type can be the start of any word of the name. ASampler speaks the best match and its section, for example "Filter Cutoff, Filter, 1 of 3". <kbd>Up</kbd> and <kbd>Down</kbd> move between the matches, <kbd>Enter</kbd> opens that section and puts you on the setting, and <kbd>Escape</kbd> takes you back to where you were.</li>
   <li><strong>REAPER automation:</strong> on a setting, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> turns on its automation envelope in REAPER (creating it if needed), shows it and arms it for writing. Press it again to turn the automation off: the envelope is hidden and disarmed, and its points are kept for later. See <a href="#reaper-extras">section 16</a>.</li>
   <li>Every change can be undone with <kbd>Ctrl</kbd>+<kbd>Z</kbd>, and the host can automate it like any parameter.</li>
@@ -213,7 +213,9 @@
     <tr><td>Reset</td><td>Returns the layer to the built-in test tone. Undo brings the sample back.</td></tr>
     <tr><td>Chop</td><td>Slices this pad's sample between Start and End across pads chosen by Chop Destination. The label says which pads it will replace. See <a href="#chop">section 10</a>.</td></tr>
     <tr><td>Tap chop (H)</td><td>Plays the pad; Space marks each slice, Enter chops there. See <a href="#tapchop">Tap chop</a>. In the pad menu only.</td></tr>
-    <tr><td>Tempo</td><td>Sets Original BPM from the detected tempo, or from how many bars lie between Start and End. In the pad menu only.</td></tr>
+    <tr><td>Tempo</td><td>Sets Original BPM from the detected tempo, from how many bars lie between Start and End, by tapping, or doubles or halves it; plays at double or half time; places End on the beat grid. In the pad menu only.</td></tr>
+    <tr><td>Match to the project key (Shift+U)</td><td>Transposes the sample into the project's Key. See <a href="#matchkey">Matching a sample to the project key</a>. In the pad menu only.</td></tr>
+    <tr><td>Pitch up / down a semitone (] / [)</td><td>Changes the pad's Pitch. See <a href="#pitchkeys">Changing pitch by ear</a>. In the pad menu only.</td></tr>
     <tr><td>Edit between Start and End</td><td>Reverses, silences, fades in or out, cuts out or crops to the part of the sample between Start and End. See <a href="#tools">section 18</a>. In the pad menu only.</td></tr>
     <tr><td>16 Levels</td><td>Copies the pad onto 16 pads in steps of pitch, volume, filter or decay. See <a href="#levels">16 Levels</a>. In the pad menu only.</td></tr>
     <tr><td>Export all pads</td><td>Saves every pad holding a sample as a WAV file in a folder you choose. In the pad menu only.</td></tr>
@@ -320,6 +322,23 @@
 </ul>
 <p>It works on single notes: an 808, a bass, a sung or played note. For drums, noise or chords there is no clear pitch, so Pitch is left as it was and you are told. Tune is one undo step.</p>
 
+<h3 id="pitchkeys">Changing pitch by ear</h3>
+<p>On the pad grid (and anywhere in the window outside a text box):</p>
+<ul>
+  <li><kbd>]</kbd> raises the selected pad's <strong>Pitch</strong> a semitone and <kbd>[</kbd> lowers it. With <kbd>Shift</kbd> they move an octave, with <kbd>Ctrl</kbd> 10 cents. ASampler says the new value, for example "Pad 3 Pitch +2 semitones".</li>
+  <li><kbd>\</kbd> (backslash) puts Pitch back to 0.</li>
+  <li>The same commands are in the pad menu under Play and edit.</li>
+</ul>
+<p>Pitch changes reach a note that is already sounding, so you can hold an 808 or let a loop play and tune it while you listen. Each press is one undo step.</p>
+
+<h3 id="matchkey">Matching a sample to the project key</h3>
+<p><kbd>Shift</kbd>+<kbd>U</kbd>, or "Match to the project key" in the pad menu, finds the key of the sample between Start and End and sets Pitch so it plays in the <strong>Key</strong> chosen in the Global settings, the nearer way, at most 6 semitones up or down. It says what it did, for example "the sample is in A minor, the project in C minor. Pitch +3 semitones".</p>
+<ul>
+  <li>The <strong>Scale</strong> setting says whether the project is major or minor. A minor sample in a major key goes to the key's relative minor (A minor for C major), and the other way round, so the notes fit without changing mood. With Scale on Chromatic, the sample keeps its own major or minor.</li>
+  <li>"Match to the project key, keeping its tone" also sets <strong>Formant</strong> the opposite way, so a voice or an instrument doesn't sound smaller or bigger after the shift.</li>
+  <li>It needs several notes or chords to find a key. For a single note, use Tune (<kbd>U</kbd>). It is one undo step.</li>
+</ul>
+
 <h3>Missing samples</h3>
 <p>ASampler stores where each sample was loaded from. If you move a project to another computer, or move your sample folder, it keeps the references and says how many are missing. Press Relink samples, choose the folder that now holds them, and they are found by file name, including in subfolders.</p>
 
@@ -341,6 +360,7 @@
 <ul>
   <li><kbd>Right</kbd> and <kbd>Left</kbd> (or <kbd>Up</kbd> and <kbd>Down</kbd>) move the point 10 ms later or earlier. With <kbd>Ctrl</kbd> the step is 1 ms, with <kbd>Shift</kbd> 100 ms. <kbd>Home</kbd> and <kbd>End</kbd> go to the start and end of the sample.</li>
   <li>Each step speaks the new position and plays a short snippet. For Start you hear the first 80 ms from the point. For End you hear the 150 ms leading up to it <em>backwards</em>, so the first thing you hear is exactly where the sound is cut.</li>
+  <li><kbd>Page Up</kbd> and <kbd>Page Down</kbd> move the point one <strong>Chop Grid</strong> step (a 1/16 note by default) at the pad's <strong>Original BPM</strong>. For End, ASampler also says how far it is from Start in bars and beats, for example "1 bar and 1 beat from Start".</li>
   <li><kbd>Space</kbd> plays the snippet again.</li>
   <li><kbd>Enter</kbd> keeps the new point, as one undo step. <kbd>Escape</kbd> leaves it as it was.</li>
 </ul>
@@ -349,6 +369,7 @@
 <ul>
   <li><strong>Zero-Cross Snap</strong> moves Start, End and loop points to the nearest point where the waveform crosses zero, which removes clicks.</li>
   <li><strong>Snap to transients</strong> (button) moves Start and End onto the nearest detected hit. Use it when a chop landed slightly early or late.</li>
+  <li><strong>On the beat grid</strong>: put Start on the downbeat, then the pad menu's Tempo item can move End so Start to End is exactly 1 beat, 2 beats, 1 bar, 2 bars or 4 bars at the pad's Original BPM, or snap End to the nearest Chop Grid step. That's how you cut a loop that is exactly in time.</li>
   <li><strong>Fade In</strong> and <strong>Fade Out</strong> add short fades at the edges of the slice.</li>
 </ul>
 <p>Looping: set <strong>Loop Mode</strong> to Forward or Ping-Pong and the pad loops between <strong>Loop Start</strong> and <strong>Loop End</strong> while the note is held. <strong>Loop Crossfade</strong> smooths the join in Forward mode.</p>
@@ -520,7 +541,10 @@
 
 <h2 id="time">14. Tempo sync, time stretch and formant</h2>
 <h3>Tempo sync</h3>
-<p>Turn on <strong>Tempo Sync</strong> and set <strong>Original BPM</strong> to the loop's tempo. Describe (<kbd>I</kbd>) estimates it, and the Tempo item in the pad menu can set it for you: either from the detected tempo, or from how many bars lie between Start and End (1, 2, 4, 8 or 16), which also turns Tempo Sync on. Both are one undo step. The pad now follows the project tempo. <strong>Stretch Mode</strong> chooses how:</p>
+<p>Turn on <strong>Tempo Sync</strong> and set <strong>Original BPM</strong> to the loop's tempo. Describe (<kbd>I</kbd>) estimates it, and the Tempo item in the pad menu can set it for you: from the detected tempo, from how many bars lie between Start and End (1, 2, 4, 8 or 16, which also turns Tempo Sync on), or by tapping. Tempo detection sometimes finds double or half the real tempo (170 instead of 85); "Original BPM times 2" and "divided by 2" fix that. Each is one undo step.</p>
+<p><strong>Tap tempo</strong> (Tempo item): the pad plays from Start to End; press <kbd>Space</kbd> on each beat. After three taps ASampler says the tempo, and keeps refining it as you tap. <kbd>Enter</kbd> sets Original BPM, <kbd>Escape</kbd> cancels, <kbd>Home</kbd> plays the pad again. A pause of more than 2 seconds starts the count again.</p>
+<p>The Tempo item also plays a pad at <strong>double time</strong>, <strong>half time</strong> or normal speed in one step, by setting Speed, which keeps the pitch.</p>
+<p>In Repitch mode, changing Original BPM, or the project tempo, also changes a note that is already sounding. The pad now follows the project tempo. <strong>Stretch Mode</strong> chooses how:</p>
 <ul>
   <li><strong>Repitch</strong> (default) speeds the sample up or down like a turntable or an MPC, so pitch moves with tempo. It uses no extra CPU.</li>
   <li><strong>Stretch</strong> changes length but keeps the original pitch, so a 90 BPM riff fits an 80 BPM beat in the same key.</li>
@@ -572,6 +596,7 @@
   <li><kbd>Ctrl</kbd>+<kbd>G</kbd>, or the Grab REAPER items button, puts the selected item in REAPER onto the selected pad as you hear it: fades, volume, playback rate and take effects included. ASampler glues a copy, takes the result, and undoes the glue, so your project is left as it was. The file is kept in <code>%APPDATA%\ASampler\grabbed</code>.</li>
   <li>With <strong>several items selected</strong>, they go onto the selected pad and the pads after it, in timeline order: select the slices of a chopped loop and press <kbd>Ctrl</kbd>+<kbd>G</kbd> to put each on its own pad. Each item is glued and undone on its own, so items that touch are not merged into one. ASampler then says which pads were filled, and which of them already held a sample that was replaced, for example "Grabbed 4 REAPER items onto Pads 5, 6, 7, 8, replacing what was on Pad 6". Items beyond Pad 32 are left out, and you are told how many. Your item selection is put back afterwards. REAPER's Undo brings back what was on the pads before. Long items take a moment each to render, and the window waits until they are done.</li>
   <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> on a setting in the pad settings turns that parameter's REAPER automation on or off, as described in <a href="#editor">section 6</a>. <strong>Turn off all ASampler automation in REAPER</strong>, at the end of the pad menu (<kbd>Shift</kbd>+<kbd>F10</kbd>), turns off every active automation envelope of this ASampler and says how many; the points are kept. Both need the ASampler window to be REAPER's focused FX, which it is while you are in it, and REAPER 7 or later.</li>
+  <li><strong>MIDI item for a pad</strong> (pad menu, "MIDI item for Pad N in REAPER"): inserts a MIDI item on ASampler's track holding one note that plays the pad for the whole item. Choose 1, 2, 4, 8 or 16 bars from the edit cursor (following the project's tempo, 4 beats a bar), or the time selection. The "fitting the sample" choices also fit the pad's Start to End to the same length (Original BPM, with Tempo Sync on), so a loop lasts exactly as long as the item and stays in time if you change the project tempo. If the fit would need a tempo outside 40 to 300 BPM, nothing is inserted and you are told to choose another length. The item is one REAPER undo step; the fit is undone with <kbd>Ctrl</kbd>+<kbd>Z</kbd> in ASampler.</li>
 </ul>
 <p>These work only when ASampler runs inside REAPER. In other hosts they say so.</p>
 
@@ -910,6 +935,9 @@ reaper.SetExtState("ASampler", "load " .. reaper.GetTrackGUID(track),
     <tr><td><kbd>I</kbd></td><td>Describe the sample</td></tr>
     <tr><td><kbd>B</kbd></td><td>Bounce the pad to the next empty pad</td></tr>
     <tr><td><kbd>U</kbd></td><td>Tune the pad to the sample's detected pitch</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>U</kbd></td><td>Match the sample to the project key</td></tr>
+    <tr><td><kbd>]</kbd> / <kbd>[</kbd></td><td>Pitch up / down a semitone; with Shift an octave, with Ctrl 10 cents</td></tr>
+    <tr><td><kbd>\</kbd></td><td>Pitch back to 0</td></tr>
     <tr><td><kbd>H</kbd></td><td>Tap chop: play the pad and mark slices with Space, Enter chops</td></tr>
     <tr><td><kbd>F2</kbd></td><td>Rename the pad</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Save a kit / open a kit</td></tr>

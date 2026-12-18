@@ -1892,7 +1892,23 @@ namespace asampler
         live.monoBelowHz     = p.monoBelow->load();
         live.filterEnvOctaves = p.filtEnvAmount->load();
         live.filterDrive     = p.filterDrive->load();
+        live.pitchSemitones  = livePitchSemitonesFor (padIndex);
         return live;
+    }
+
+    float ASamplerProcessor::livePitchSemitonesFor (int padIndex) const
+    {
+        const auto& p = padParams[(std::size_t) padIndex];
+        float semis = p.pitch->load();
+        if (p.tempoSync->load() >= 0.5f
+            && static_cast<StretchMode> (juce::roundToInt (p.stretchMode->load())) == StretchMode::Repitch)
+        {
+            const double origBpm = p.originalBpm->load();
+            const double ratio   = origBpm > 0.0 ? getHostBpm() / origBpm : 0.0;
+            if (ratio > 0.0)
+                semis += (float) (12.0 * std::log2 (ratio));
+        }
+        return semis;
     }
 
     bool ASamplerProcessor::layerIsLoaded (int padIndex, int layerIndex) const noexcept
@@ -2283,6 +2299,7 @@ namespace asampler
             }
         }
 
+        cfg.livePitchBase = livePitchSemitonesFor (padIndex);
         auto plan = planLayer (padIndex, selectedLayer, cfg, triggerNote);
         plan.baseCfg = cfg;
         return plan;
@@ -4291,6 +4308,340 @@ namespace asampler
 
         setStatus (juce::String (verb) + " " + range + " of " + padName + ", saved as " + file.getFileName()
                    + ". Undo puts the original back");
+        return true;
+    }
+
+    // ---------------- Pitch and tempo commands ----------------
+
+    namespace
+    {
+        juce::String paramTextOf (const juce::AudioProcessorValueTreeState& s, const juce::String& id)
+        {
+            if (auto* p = s.getParameter (id))
+                return p->getCurrentValueAsText();
+            return {};
+        }
+
+        juce::String signedSemitones (float v)
+        {
+            const bool whole = std::abs (v - std::round (v)) < 0.005f;
+            return (v > 0.0f ? "+" : "") + (whole ? juce::String (juce::roundToInt (v)) : juce::String (v, 2))
+                 + (std::abs (std::abs (v) - 1.0f) < 0.005f ? " semitone" : " semitones");
+        }
+    }
+
+    bool ASamplerProcessor::nudgePadPitch (int padIndex, float semitones)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const float now    = padParams[(std::size_t) padIndex].pitch->load();
+        const float target = juce::jlimit (-24.0f, 24.0f, std::round ((now + semitones) * 100.0f) / 100.0f);
+        if (target == now)
+        {
+            setStatus (padName + " Pitch is already at its " + juce::String (now > 0.0f ? "highest" : "lowest")
+                       + ", " + signedSemitones (now));
+            return false;
+        }
+        beginUndoTransaction (padName + " Pitch");
+        setRangedParam (param_ids::padPitch (padIndex + 1), target);
+        setStatus (padName + " Pitch " + signedSemitones (padParams[(std::size_t) padIndex].pitch->load()));
+        return true;
+    }
+
+    bool ASamplerProcessor::resetPadPitch (int padIndex)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        if (padParams[(std::size_t) padIndex].pitch->load() != 0.0f)
+        {
+            beginUndoTransaction (padName + " Pitch");
+            setRangedParam (param_ids::padPitch (padIndex + 1), 0.0f);
+        }
+        setStatus (padName + " Pitch back to 0");
+        return true;
+    }
+
+    bool ASamplerProcessor::scaleOriginalBpm (int padIndex, double factor)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads) || factor <= 0.0) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const double now = padParams[(std::size_t) padIndex].originalBpm->load();
+        const double target = now * factor;
+        if (target < 40.0 || target > 300.0)
+        {
+            setStatus (padName + ": " + juce::String (target, 2) + " BPM is outside 40 to 300, so Original BPM stays "
+                       + juce::String (now, 2));
+            return false;
+        }
+        beginUndoTransaction (padName + " Original BPM");
+        setRangedParam (param_ids::padOriginalBpm (padIndex + 1), (float) target);
+        setStatus (padName + " Original BPM " + juce::String (now, 2) + " to " + juce::String (target, 2));
+        return true;
+    }
+
+    bool ASamplerProcessor::setPadSpeedPercent (int padIndex, float percent)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        beginUndoTransaction (padName + " Speed");
+        setRangedParam (param_ids::padSpeed (padIndex + 1), juce::jlimit (-100.0f, 100.0f, percent));
+        const auto what = percent >= 99.0f ? juce::String ("double time")
+                        : percent <= -99.0f ? juce::String ("half time")
+                        : std::abs (percent) < 0.5f ? juce::String ("normal speed")
+                        : paramTextOf (state, param_ids::padSpeed (padIndex + 1));
+        setStatus (padName + " plays at " + what
+                   + (std::abs (percent) >= 0.5f ? juce::String (", keeping its pitch") : juce::String()));
+        return true;
+    }
+
+    void ASamplerProcessor::playPadRegion (int padIndex)
+    {
+        const auto sample = referenceSample (padIndex);
+        if (sample == nullptr || sample->getNumSamples() < 2) return;
+        const auto& pp = padParams[(std::size_t) padIndex];
+        const int total = sample->getNumSamples();
+        const int s0 = juce::jlimit (0, total, (int) std::lround (juce::jmin (pp.start->load(), pp.end->load()) * (total - 1)));
+        const int e0 = juce::jlimit (s0, total, (int) std::lround (juce::jmax (pp.start->load(), pp.end->load()) * (total - 1)) + 1);
+        if (e0 - s0 < 2) return;
+        juce::AudioBuffer<float> snippet (sample->getNumChannels(), e0 - s0);
+        for (int ch = 0; ch < snippet.getNumChannels(); ++ch)
+            snippet.copyFrom (ch, 0, sample->getReadPointer (ch) + s0, e0 - s0);
+        playPreview (std::make_shared<const Sample> (std::move (snippet), sample->getSourceSampleRate()));
+    }
+
+    bool ASamplerProcessor::startTapTempo (int padIndex)
+    {
+        cancelTapTempo();
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        tapTempoPad = padIndex;
+        tapTempoTimes.clear();
+        if (getPadContent (padIndex) == PadContent::Loaded)
+            playPadRegion (padIndex);
+        setStatus ("Tap tempo for Pad " + juce::String (padIndex + 1)
+                   + ": press Space on each beat. Enter sets Original BPM, Escape cancels, Home plays again");
+        return true;
+    }
+
+    int ASamplerProcessor::tapTempoTap (double timeMs)
+    {
+        if (! isTapTempoActive()) return 0;
+        if (timeMs < 0.0)
+            timeMs = juce::Time::getMillisecondCounterHiRes();
+
+        // A long pause starts a new count rather than averaging it in.
+        if (! tapTempoTimes.empty() && timeMs - tapTempoTimes.back() > 2000.0)
+            tapTempoTimes.clear();
+        tapTempoTimes.push_back (timeMs);
+        if (tapTempoTimes.size() > 9)
+            tapTempoTimes.erase (tapTempoTimes.begin());
+
+        const double bpm = getTapTempoBpm();
+        setStatus (bpm > 0.0 ? juce::String (bpm, 1) + " BPM" : juce::String ((int) tapTempoTimes.size()));
+        return (int) tapTempoTimes.size();
+    }
+
+    double ASamplerProcessor::getTapTempoBpm() const
+    {
+        if (tapTempoTimes.size() < 3) return 0.0;
+        std::vector<double> gaps;
+        for (std::size_t i = 1; i < tapTempoTimes.size(); ++i)
+            gaps.push_back (tapTempoTimes[i] - tapTempoTimes[i - 1]);
+        std::sort (gaps.begin(), gaps.end());
+        const double median = gaps.size() % 2 == 1 ? gaps[gaps.size() / 2]
+                                                   : 0.5 * (gaps[gaps.size() / 2 - 1] + gaps[gaps.size() / 2]);
+        return median > 0.0 ? 60000.0 / median : 0.0;
+    }
+
+    void ASamplerProcessor::tapTempoReplay()
+    {
+        if (isTapTempoActive() && getPadContent (tapTempoPad) == PadContent::Loaded)
+            playPadRegion (tapTempoPad);
+    }
+
+    bool ASamplerProcessor::finishTapTempo()
+    {
+        if (! isTapTempoActive()) return false;
+        const double bpm = getTapTempoBpm();
+        if (bpm <= 0.0)
+        {
+            setStatus ("Tap Space on at least three beats first, or Escape to cancel");
+            return false;
+        }
+        const int pad = tapTempoPad;
+        const auto padName = "Pad " + juce::String (pad + 1);
+        stopPreview();
+        tapTempoPad = -1;
+        tapTempoTimes.clear();
+
+        if (bpm < 40.0 || bpm > 300.0)
+        {
+            setStatus ("Tapped " + juce::String (bpm, 1) + " BPM, outside 40 to 300, so " + padName
+                       + " Original BPM is unchanged");
+            return false;
+        }
+        const double rounded = std::round (bpm * 10.0) / 10.0;
+        beginUndoTransaction ("Tap tempo for " + padName);
+        setRangedParam (param_ids::padOriginalBpm (pad + 1), (float) rounded);
+        setStatus (padName + " Original BPM set to " + juce::String (rounded, 1) + " by tapping");
+        return true;
+    }
+
+    void ASamplerProcessor::cancelTapTempo()
+    {
+        if (! isTapTempoActive()) return;
+        stopPreview();
+        tapTempoPad = -1;
+        tapTempoTimes.clear();
+        setStatus ("Tap tempo cancelled, nothing changed");
+    }
+
+    double ASamplerProcessor::getPadBeatSeconds (int padIndex) const
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return 0.5;
+        return 60.0 / juce::jmax (1.0, (double) padParams[(std::size_t) padIndex].originalBpm->load());
+    }
+
+    double ASamplerProcessor::getPadGridSeconds (int padIndex) const
+    {
+        return beatsForGrid (getCurrentChopGrid()) * getPadBeatSeconds (padIndex);
+    }
+
+    juce::String ASamplerProcessor::describeLengthInBeats (int padIndex, float startNorm, float endNorm) const
+    {
+        const double secs  = getPadReferenceSeconds (padIndex);
+        const double beats = std::abs (endNorm - startNorm) * secs / getPadBeatSeconds (padIndex);
+        auto beatText = [] (double b)
+        {
+            const bool whole = std::abs (b - std::round (b)) < 0.01;
+            const auto n = whole ? juce::String (juce::roundToInt (b)) : juce::String (b, 2);
+            return n + (whole && juce::roundToInt (b) == 1 ? " beat" : " beats");
+        };
+        // Bars of 4 beats once there is at least one.
+        const int bars = (int) std::floor ((beats + 0.005) / 4.0);
+        if (bars == 0)
+            return beatText (beats) + " from Start";
+        const double rest = beats - bars * 4.0;
+        auto text = juce::String (bars) + (bars == 1 ? " bar" : " bars");
+        if (rest >= 0.01)
+            text << " and " << beatText (rest);
+        return text + " from Start";
+    }
+
+    bool ASamplerProcessor::setPadLengthInBeats (int padIndex, double beats)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads) || beats <= 0.0) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const double secs = getPadReferenceSeconds (padIndex);
+        if (getPadContent (padIndex) != PadContent::Loaded || secs <= 0.0)
+        {
+            setStatus (padName + " has no sample to set a length in");
+            return false;
+        }
+        const auto& pp = padParams[(std::size_t) padIndex];
+        const float start = juce::jmin (pp.start->load(), pp.end->load());
+        const double lengthNorm = beats * getPadBeatSeconds (padIndex) / secs;
+        if (start + lengthNorm > 1.0 + 1.0e-6)
+        {
+            setStatus (padName + ": the sample ends before " + describeLengthInBeats (padIndex, 0.0f, (float) lengthNorm)
+                           .upToLastOccurrenceOf (" from Start", false, false)
+                       + " at " + juce::String (pp.originalBpm->load(), 2) + " BPM, so End is unchanged");
+            return false;
+        }
+        const float end = (float) (start + lengthNorm);
+        beginUndoTransaction (padName + " length in beats");
+        setRangedParam (param_ids::padEnd (padIndex + 1), end);
+        setStatus (padName + " End at " + describeLengthInBeats (padIndex, start, end)
+                   + ", at " + juce::String (pp.originalBpm->load(), 2) + " BPM");
+        return true;
+    }
+
+    bool ASamplerProcessor::snapPadEndToGrid (int padIndex)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const double secs = getPadReferenceSeconds (padIndex);
+        if (getPadContent (padIndex) != PadContent::Loaded || secs <= 0.0)
+        {
+            setStatus (padName + " has no sample to snap");
+            return false;
+        }
+        const auto& pp = padParams[(std::size_t) padIndex];
+        const float start = juce::jmin (pp.start->load(), pp.end->load());
+        const float end   = juce::jmax (pp.start->load(), pp.end->load());
+        const double grid = getPadGridSeconds (padIndex) / secs;
+        int steps = juce::jmax (1, juce::roundToInt ((end - start) / grid));
+        while (steps > 1 && start + steps * grid > 1.0 + 1.0e-6)
+            --steps;
+        if (start + steps * grid > 1.0 + 1.0e-6)
+        {
+            setStatus (padName + ": one grid step does not fit after Start, so End is unchanged");
+            return false;
+        }
+        const float snapped = (float) (start + steps * grid);
+        beginUndoTransaction ("Snap " + padName + " End to the grid");
+        setRangedParam (param_ids::padEnd (padIndex + 1), snapped);
+        setStatus (padName + " End snapped to the " + kChopGridLabels[(int) getCurrentChopGrid()] + " grid, "
+                   + describeLengthInBeats (padIndex, start, snapped));
+        return true;
+    }
+
+    bool ASamplerProcessor::matchPadToProjectKey (int padIndex, bool keepTone)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        const auto sample  = referenceSample (padIndex);
+        if (sample == nullptr || getPadContent (padIndex) != PadContent::Loaded)
+        {
+            setStatus (padName + " has no sample to match");
+            return false;
+        }
+
+        const auto& pp = padParams[(std::size_t) padIndex];
+        const int total = sample->getNumSamples();
+        const int s0 = juce::jlimit (0, total, juce::roundToInt (juce::jmin (pp.start->load(), pp.end->load()) * (float) total));
+        const int e0 = juce::jlimit (s0, total, juce::roundToInt (juce::jmax (pp.start->load(), pp.end->load()) * (float) total));
+        const auto a = analyseSample (sample->getBuffer(), sample->getSourceSampleRate(), s0, e0);
+        if (! a.keyTonic)
+        {
+            setStatus (padName + ": no key found between Start and End (it needs several notes or chords; "
+                                 "for a single note use Tune). Pitch is unchanged");
+            return false;
+        }
+
+        // The project's key and whether its scale is minor. Chromatic has no
+        // mode, so the sample's own mode is kept.
+        const int  keyTonic = juce::jlimit (0, 11, scaleKeyParam != nullptr ? juce::roundToInt (scaleKeyParam->load()) : 0);
+        const auto scale    = static_cast<Scale> (scaleTypeParam != nullptr ? juce::roundToInt (scaleTypeParam->load()) : 0);
+        bool projectMinor = a.keyIsMinor;
+        switch (scale)
+        {
+            case Scale::Major: case Scale::PentatonicMajor: case Scale::Mixolydian: projectMinor = false; break;
+            case Scale::NaturalMinor: case Scale::HarmonicMinor: case Scale::PentatonicMinor:
+            case Scale::Blues: case Scale::Dorian: case Scale::Phrygian:          projectMinor = true;  break;
+            case Scale::Chromatic: break;
+        }
+
+        // A minor sample in a major key goes to its relative minor (and the
+        // other way round), so the notes fit without changing mode.
+        int target = keyTonic;
+        if (a.keyIsMinor && ! projectMinor) target = (keyTonic + 9) % 12;
+        if (! a.keyIsMinor && projectMinor) target = (keyTonic + 3) % 12;
+
+        int shift = ((target - *a.keyTonic) % 12 + 12) % 12;
+        if (shift > 6) shift -= 12;   // the nearer way: at most 6 down or 6 up
+
+        beginUndoTransaction ("Match " + padName + " to the project key");
+        setRangedParam (param_ids::padPitch (padIndex + 1), (float) shift);
+        if (keepTone)
+            setRangedParam (param_ids::padFormant (padIndex + 1), (float) -shift);
+
+        const auto projectKey = keyName (keyTonic, projectMinor);
+        auto text = padName + ": the sample is in " + keyName (*a.keyTonic, a.keyIsMinor) + ", the project in "
+                  + projectKey + (target != keyTonic ? " (its relative " + keyName (target, a.keyIsMinor) + ")" : juce::String())
+                  + ". Pitch " + (shift == 0 ? juce::String ("0, already in key") : signedSemitones ((float) shift));
+        if (keepTone && shift != 0)
+            text << ", Formant " << signedSemitones ((float) -shift) << " to keep its tone";
+        setStatus (text);
         return true;
     }
 
@@ -7534,6 +7885,121 @@ namespace asampler
         if (! reaperApi.trackFXGetParamName (slot.track, slot.fx, index, name, (int) sizeof (name)))
             return -1;
         return juce::String::fromUTF8 (name).trim() == param->getName (512).trim() ? index : -1;
+    }
+
+    bool ASamplerProcessor::insertReaperMidiItem (int padIndex, double bars, bool fitSample)
+    {
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads)) return false;
+        const auto padName = "Pad " + juce::String (padIndex + 1);
+        if (! reaperApi.canInsertMidiItems())
+        {
+            setStatus ("Inserting a MIDI item works only when ASampler runs in REAPER");
+            return false;
+        }
+        void* project = reaperApi.getParent (3);
+        void* track   = reaperApi.getParent (1);
+        if (track == nullptr)
+        {
+            setStatus ("Could not find ASampler's track in REAPER, so no MIDI item was inserted");
+            return false;
+        }
+
+        // Where the item goes: the time selection, or bars from the edit cursor.
+        double start = 0.0, end = 0.0;
+        const bool useSelection = bars <= 0.0;
+        if (useSelection)
+        {
+            reaperApi.getSetLoopTimeRange2 (project, false, false, &start, &end, false);
+            if (end - start < 0.01)
+            {
+                setStatus ("There is no time selection in REAPER. Select a time range first, or choose a length in bars");
+                return false;
+            }
+        }
+        else
+        {
+            start = reaperApi.getCursorPositionEx (project);
+            end   = reaperApi.timeMap2QnToTime (project, reaperApi.timeMap2TimeToQn (project, start) + bars * 4.0);
+        }
+        const double beats = reaperApi.timeMap2TimeToQn (project, end) - reaperApi.timeMap2TimeToQn (project, start);
+        if (end <= start || beats <= 0.0)
+        {
+            setStatus ("REAPER gave an empty range, so no MIDI item was inserted");
+            return false;
+        }
+
+        auto lengthText = [] (double b)
+        {
+            const double barsF = b / 4.0;
+            if (std::abs (barsF - std::round (barsF)) < 0.01)
+            {
+                const int n = juce::roundToInt (barsF);
+                return juce::String (n) + (n == 1 ? " bar" : " bars");
+            }
+            if (std::abs (b - std::round (b)) < 0.01)
+            {
+                const int n = juce::roundToInt (b);
+                return juce::String (n) + (n == 1 ? " beat" : " beats");
+            }
+            return juce::String (b, 2) + " beats";
+        };
+        const auto lengthWords = lengthText (beats);
+
+        // Fit the sample first: if that fails, nothing is inserted.
+        juce::String fitText;
+        if (fitSample && getPadContent (padIndex) == PadContent::Loaded)
+        {
+            const auto& pp     = padParams[(std::size_t) padIndex];
+            const auto  sample = referenceSample (padIndex);
+            const double seconds = sample != nullptr
+                ? std::abs (pp.end->load() - pp.start->load()) * sample->getNumSamples() / sample->getSourceSampleRate()
+                : 0.0;
+            // With Tempo Sync, Start to End lasts seconds * Original BPM / tempo,
+            // which equals the item's length when Original BPM = beats * 60 / seconds.
+            const double bpm = beats * 60.0 / juce::jmax (1.0e-3, seconds);
+            if (bpm < 40.0 || bpm > 300.0)
+            {
+                setStatus (padName + ": fitting " + formatTime ((float) seconds) + " into " + lengthWords
+                           + " would need " + juce::String (bpm, 1) + " BPM, outside 40 to 300. Choose "
+                           + (bpm > 300.0 ? "a longer" : "a shorter") + " length. No MIDI item was inserted");
+                return false;
+            }
+            beginUndoTransaction ("Fit " + padName + " to " + lengthWords);
+            setRangedParam (param_ids::padOriginalBpm (padIndex + 1), (float) bpm);
+            setRangedParam (param_ids::padTempoSync (padIndex + 1), 1.0f);
+            const bool stretch = static_cast<StretchMode> (juce::roundToInt (pp.stretchMode->load())) == StretchMode::Stretch;
+            fitText = ". The sample is fitted to it: Original BPM " + juce::String (bpm, 2) + ", Tempo Sync on"
+                    + (stretch ? juce::String() : juce::String (", by speed, which moves its pitch"));
+        }
+        else if (fitSample)
+        {
+            fitText = ". " + padName + " has no sample, so nothing was fitted";
+        }
+
+        if (reaperApi.undoBeginBlock2 != nullptr) reaperApi.undoBeginBlock2 (project);
+        void* item = reaperApi.createNewMidiItemInProj (track, start, end, nullptr);
+        void* take = item != nullptr ? reaperApi.getActiveTake (item) : nullptr;
+        bool  ok   = false;
+        const int note = getPadPlayNote (padIndex);
+        if (take != nullptr)
+        {
+            const double ppqStart = reaperApi.midiGetPpqPosFromProjTime (take, start);
+            const double ppqEnd   = reaperApi.midiGetPpqPosFromProjTime (take, end);
+            ok = reaperApi.midiInsertNote (take, false, false, ppqStart, ppqEnd, 0, note, 100, nullptr);
+        }
+        if (reaperApi.undoEndBlock2 != nullptr)
+            reaperApi.undoEndBlock2 (project, ("ASampler: MIDI item for " + padName).toRawUTF8(), -1);
+        if (reaperApi.updateArrange != nullptr)
+            reaperApi.updateArrange();
+
+        if (! ok)
+        {
+            setStatus ("REAPER could not create the MIDI item for " + padName + fitText);
+            return false;
+        }
+        setStatus ("Inserted a MIDI item of " + lengthWords + " for " + padName + " (" + formatNote (note) + ") "
+                   + (useSelection ? "over the time selection" : "at the edit cursor") + fitText);
+        return true;
     }
 
     bool ASamplerProcessor::toggleReaperAutomation (juce::AudioProcessorParameter* param)

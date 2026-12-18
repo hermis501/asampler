@@ -202,6 +202,9 @@ namespace asampler
     {
         source = std::move (src);
         killFadeTotal = 0;
+        livePitchBase  = cfg.livePitchBase;
+        livePitchNow   = cfg.livePitchBase;
+        livePitchScale = 1.0;
         killFadeLeft  = 0;
 
         const double semitones = static_cast<double> (triggerNote - rootNote)
@@ -509,6 +512,17 @@ namespace asampler
         if (live.filterDrive != filterDrive && filterMode != FilterMode::Off)
             setFilterDrive (live.filterDrive);
 
+        // Pitch moves a sounding note too, so a held 808 or a long loop can
+        // be tuned by ear. Only the change since the hit counts: the note
+        // interval, velocity and glide that went into the start stay as
+        // they were.
+        if (live.pitchSemitones != livePitchNow)
+        {
+            livePitchNow   = live.pitchSemitones;
+            livePitchScale = std::exp2 ((double) (livePitchNow - livePitchBase) / 12.0);
+            updatePitchRatio();
+        }
+
         // Saturation amount and LFO rate/depth are continuous and cheap; a step
         // change in them is not audible as a click, so no ramp is needed.
         satAmount       = juce::jlimit (0.0f, 1.0f, live.satAmount);
@@ -557,7 +571,7 @@ namespace asampler
 
     void Voice::updatePitchRatio() noexcept
     {
-        pitchRatio = basePitchRatio * pitchBendScale * glideScale * pitchEnvScale * direction;
+        pitchRatio = basePitchRatio * pitchBendScale * glideScale * pitchEnvScale * livePitchScale * direction;
     }
 
     void Voice::updateFilterCutoff() noexcept

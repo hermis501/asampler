@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+- **Pitch changes a note that is already sounding.** Hold an 808 or let a loop
+  play and tune it while you listen. In Repitch mode, Original BPM and the
+  project tempo also reach sounding notes.
+- **Pitch keys on the pad grid.** ] and [ raise and lower the selected pad's
+  Pitch a semitone, with Shift an octave, with Ctrl 10 cents; backslash puts
+  it back to 0. Each press says the new value and is one undo step.
+- **Musical steps on the knobs.** The arrow keys move Pitch and Formant a
+  semitone (Shift an octave, Ctrl 10 cents), Original BPM 1 BPM (Shift 10,
+  Ctrl 0.1) and Filter Cutoff a semitone (Shift an octave), instead of 1% of
+  the range.
+- **More in the Tempo item of the pad menu:** Original BPM times 2 or divided
+  by 2, for a tempo detected at double or half speed; **tap tempo** (press
+  Space on each beat while the pad plays, Enter sets Original BPM); play at
+  double time, half time or normal speed in one step.
+- **Start and End on the beat grid.** The Tempo item can make Start to End
+  exactly 1 beat, 2 beats, 1 bar, 2 bars or 4 bars at the pad's Original
+  BPM, or snap End to the nearest Chop Grid step. While editing Start or End
+  by ear, Page Up and Page Down move one grid step, and End says how far it
+  is from Start in bars and beats.
+- **Match a sample to the project key** (Shift+U, or the pad menu): finds the
+  sample's key and sets Pitch to play it in the Global Key, at most 6
+  semitones either way, using the relative major or minor when the modes
+  differ. A second item also sets Formant the opposite way, to keep the
+  sample's tone.
+
+- **MIDI item for a pad in REAPER** (pad menu): inserts a MIDI item on
+  ASampler's track, 1, 2, 4, 8 or 16 bars from the edit cursor or over the
+  time selection, holding one note that plays the pad for the whole item.
+  The "fitting the sample" choices also fit the pad's Start to End to that
+  length at the project tempo (Original BPM, Tempo Sync on), so the loop and
+  the item match exactly. Tested only against a stand-in for REAPER so far.
+
 ## 1.3.1
 
 - **F6 in REAPER reliably focuses the plugin window.** After ASampler had

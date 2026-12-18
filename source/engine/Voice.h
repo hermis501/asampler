@@ -22,6 +22,9 @@ namespace asampler
         float pan            = 0.0f;   // -1 = full L, 0 = centre, +1 = full R (equal-power)
         float pitchSemitones = 0.0f;   // fine tune, applied on top of (triggerNote - rootNote)
         float pitchBendSemitones = 0.0f; // live MIDI pitch-bend offset (added on top of pitchSemitones)
+        // The part of pitchSemitones that live changes may move (the pad's
+        // Pitch, plus Repitch tempo sync), as it was at trigger time.
+        float livePitchBase = 0.0f;
         float startNorm      = 0.0f;   // playback start, 0..1 of sample length
         float endNorm        = 1.0f;   // playback end,   0..1 of sample length (must be > startNorm)
         bool  reverse        = false;  // play the [start..end] window backwards
@@ -150,6 +153,7 @@ namespace asampler
         float lfo2Depth       = 0.0f;
         float modWheelAmount  = 0.0f;
         float filterDrive     = 0.0f;
+        float pitchSemitones  = 0.0f;   // pad Pitch + Repitch tempo sync, now
     };
 
     // One playing voice. Holds a shared_ptr to its source Sample so that the
@@ -232,6 +236,10 @@ namespace asampler
         double glideSemitoneStep     = 0.0;
         double glideScale            = 1.0;   // 2^(glideSemitones/12), recomputed as it moves
         int    glideRemainingSamples = 0;
+        // Live Pitch: the change since trigger, as a ratio.
+        float  livePitchBase  = 0.0f;
+        float  livePitchNow   = 0.0f;
+        double livePitchScale = 1.0;
         double pitchEnvScale     = 1.0;  // decaying pitch-env multiplier; lerps toward 1.0
         double pitchEnvIncrement = 0.0;  // per-sample step applied to pitchEnvScale
         int    pitchEnvRemainingSamples = 0;
