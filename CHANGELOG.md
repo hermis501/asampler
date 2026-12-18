@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - **All slices on one pad.** Set Chop Destination to "Keys of the source
   pad" and Chop or Tap chop keeps every slice on the pad: its Mode becomes
